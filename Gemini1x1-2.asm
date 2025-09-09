@@ -26,42 +26,32 @@ PSET        STX     TEMP_MODE   ; Save plot mode
             STAA    TEMP_X_COORD; Save X coordinate
             STAB    TEMP_Y_COORD; Save Y coordinate
 
-* Calculate VRAM address: $0100 + (Y/2)*32 + (X/2)
-* 1. Calculate Y_char = Y / 2 and X_char = X / 2
+* --- VRAM Address Calculation ---
+* This block calculates the VRAM address for the character cell based on
+* the formula: Address = VRAM_START + (Y_char * 32) + X_char.
+*
+* The character coordinates (X_char, Y_char) are derived from the pixel
+* coordinates (X,Y) using integer division. This truncation is essential
+* for correctly mapping the pixel to its containing cell.
+*   Y_char = Y / 2 ,  X_char = X / 2
             LDAA    TEMP_Y_COORD
-            LSRA                ; Y/2 -> ACCA
-            STAA    TEMP_B      ; Store Y/2 for later
+            LSRA                ; Y_char = Y / 2
+            STAA    TEMP_X_LO   ; Start 16-bit offset with Y_char in low byte
+            CLR     TEMP_X_HI   ; Clear high byte
             
-            LDAA    TEMP_X_COORD
-            LSRA                ; X/2 -> ACCA
-            STAA    TEMP_A      ; Store X/2 for later
-
-* 2. Calculate offset = (Y/2) * 32 (CORRECTED INITIALIZATION)
-            LDAA    TEMP_B      ; Load Y/2 into ACCA from its temporary storage
-            STAA    TEMP_X_LO   ; Store as low byte of our 16-bit value
-            LDAA    #0          ; Now, clear ACCA
-            STAA    TEMP_X_HI   ; And store 0 as high byte
-            
-            LDAB    #5          ; Shift count
-SHIFT_LOOP  ASL     TEMP_X_LO   ; --- Inline expansion of LSL16 ---
-            ROL     TEMP_X_HI   ; Shift the 16-bit value left (x2)
+            LDAB    #5          ; Shift count for *32
+SHIFT_LOOP  ASL     TEMP_X_LO   ; Shift 16-bit value left (x2)
+            ROL     TEMP_X_HI   ; to multiply by 32
             DECB
-            BNE     SHIFT_LOOP  ; Repeat 5 times for a x32 multiplication
+            BNE     SHIFT_LOOP  ; TEMP_X_HI:LO now holds (Y_char * 32)
 
-* 3. Add X/2 to the offset
-            LDAA    TEMP_A      ; Load X/2
-            ADDA    TEMP_X_LO   ; Add to low byte of offset
+* Add (VRAM_START + X/2) to the offset in a single 16-bit operation
+            LDAA    TEMP_X_COORD
+            LSRA                ; X_char = X / 2
+            ADDA    TEMP_X_LO   ; Add low byte: (Y_char*32)_LO + X_char
             STAA    TEMP_X_LO
-            LDAA    #0
-            ADCA    TEMP_X_HI   ; Add carry to high byte
-            STAA    TEMP_X_HI
-
-* 4. Add VRAM_START to the offset
-            LDAA    #00
-            ADDA    TEMP_X_LO
-            STAA    TEMP_X_LO
-            LDAA    #01
-            ADCA    TEMP_X_HI
+            LDAA    #$01        ; Load high byte of VRAM_START
+            ADCA    TEMP_X_HI   ; Add high byte with carry: (Y_char*32)_HI + $01 + C
             STAA    TEMP_X_HI
             
             LDX     TEMP_X_HI   ; Load final address into X-Reg
@@ -155,10 +145,14 @@ TEMP_X_COORD RMB    1       ; Input X coordinate (0-63)
 TEMP_Y_COORD RMB    1       ; Input Y coordinate (0-47)
 
             END     START
+            ORG     $3A00
+X_COOR      RMB     1
+Y_COOR      RMB     1
+CDTN        RMB     2
 
             ORG     $3B00
-            LDAA    #10
-            LDAB    #10
-            LDX     #1
+            LDAA    X_COOR
+            LDAB    Y_COOR
+            LDX     CDTN
             JSR     PSET
-END_TEST    BRA     END_TEST
+            RTS
