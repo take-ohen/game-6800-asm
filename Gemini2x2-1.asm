@@ -69,6 +69,8 @@ HANDLE_2_H:
 * The left half of the 2x2 pattern (TL, BL) is drawn on the
 * right side of the left character cell.
 
+            LDAA    P2X2_PAT    ; Load and save original pattern before it gets clobbered
+            PSHA
 * --- Calculate VRAM address for the left cell (X/2, Y/2) ---
             LDAA    P2X2_Y
             LSRA                ; Y_char = Y / 2
@@ -91,7 +93,8 @@ SHIFT_LOOP_2H_L:
             LDX     TEMP_X_HI   ; X now holds the VRAM address for the left cell
 
 * --- Generate pattern for the left cell ---
-            LDAA    P2X2_PAT    ; Load input pattern (%TR_BR_TL_BL)
+            TSX                 ; Point X to the stack
+            LDAA    1,X         ; Load original pattern from stack
             ANDA    #%0011      ; Isolate left half (%00_00_TL_BL)
             ASLA                ; Shift to right side of cell
             ASLA                ; -> %TL_BL_00_00
@@ -108,7 +111,8 @@ SHIFT_LOOP_2H_L:
             INX                 ; Address is simply left_cell_addr + 1
 
 * --- Generate pattern for the right cell ---
-            LDAA    P2X2_PAT    ; Load input pattern (%TR_BR_TL_BL)
+            TSX                 ; Point X to the stack
+            LDAA    1,X         ; Load original pattern from stack
             ANDA    #%1100      ; Isolate right half (%TR_BR_00_00)
             LSRA                ; Shift to left side of cell
             LSRA                ; -> %00_TR_BR_00
@@ -116,10 +120,70 @@ SHIFT_LOOP_2H_L:
 
 * --- RMW for the right cell ---
             JSR     UPDATE_CELL_SUB
+            PULA                ; Clean up the stack
             RTS
 
 HANDLE_2_V:
-*            ; (ここに上下2セルにまたがる場合の処理を実装)
+* Y is odd, X is even. The pattern spans two vertical cells.
+
+* --- 1. UPDATE TOP CELL ---
+* The top half of the 2x2 pattern (TL, TR) is drawn on the
+* bottom side of the top character cell.
+
+* --- Calculate VRAM address for the top cell (X/2, (Y-1)/2) ---
+            LDAA    P2X2_Y
+            LSRA                ; Y_char = (Y-1)/2, since Y is odd
+            STAA    TEMP_X_LO
+            CLR     TEMP_X_HI
+            LDAB    #5
+SHIFT_LOOP_2V_T:
+            ASL     TEMP_X_LO
+            ROL     TEMP_X_HI
+            DECB
+            BNE     SHIFT_LOOP_2V_T ; TEMP_X_HI:LO now holds (Y_char * 32)
+
+            LDAA    P2X2_X
+            LSRA                ; X_char = X/2, since X is even
+            ADDA    TEMP_X_LO
+            STAA    TEMP_X_LO
+            LDAA    TEMP_X_HI
+            ADCA    #$01
+            STAA    TEMP_X_HI
+            LDX     TEMP_X_HI   ; X now holds the VRAM address for the top cell
+
+* --- Generate pattern for the top cell ---
+            LDAA    P2X2_PAT    ; Load input pattern (%TR_BR_TL_BL)
+            ANDA    #%1010      ; Isolate top half (%TR_00_TL_00)
+            LSRA                ; Shift to bottom side of cell
+*                               ; %0_TR_0_TL_0 -> %00_TR_0_TL
+            STAA    TEMP_A      ; Save the pattern to apply
+
+* --- RMW for the top cell ---
+            JSR     UPDATE_CELL_SUB
+
+* --- 2. UPDATE BOTTOM CELL ---
+* The bottom half of the 2x2 pattern (BL, BR) is drawn on the
+* top side of the bottom character cell.
+
+* --- Calculate VRAM address for the bottom cell ---
+            STX     TEMP_X_HI   ; Store top cell address (from X) into temp
+            LDAA    #32         ; Add 32 to the 16-bit address
+            ADDA    TEMP_X_LO
+            STAA    TEMP_X_LO
+            LDAA    #0
+            ADCA    TEMP_X_HI
+            STAA    TEMP_X_HI
+            LDX     TEMP_X_HI   ; Load bottom cell address into X
+
+* --- Generate pattern for the bottom cell ---
+            LDAA    P2X2_PAT    ; Load input pattern (%TR_BR_TL_BL)
+            ANDA    #%0101      ; Isolate bottom half (%00_BR_00_BL)
+            ASLA                ; Shift to top side of cell
+*                               ; %0_BR_0_BL_0 -> %BR_0_BL_0_0
+            STAA    TEMP_A      ; Save the pattern to apply
+
+* --- RMW for the bottom cell ---
+            JSR     UPDATE_CELL_SUB
             RTS
 
 HANDLE_4_CELL:
@@ -187,7 +251,7 @@ TEMP_B      RMB     1       ; General purpose temp for ACCB
 ****************************************************************
 * Parameter Block for PSET2X2
 ****************************************************************
-            ORG     $2300
+            ORG     $2400
 P2X2_PARAMS:
 P2X2_X      RMB     1       ; X-coordinate (0-63)
 P2X2_Y      RMB     1       ; Y-coordinate (0-47)
