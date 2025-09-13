@@ -177,7 +177,6 @@ SHIFT_LOOP_2V_T:
             RTS
 
 HANDLE_4_CELL:
-*            ; (ここに4セルにまたがる場合の処理を実装)
 * Y is odd, X is odd. The pattern spans four cells in a 2x2 grid.
 
 * --- 1. UPDATE TOP-LEFT CELL ---
@@ -310,6 +309,11 @@ TEMP_X_HI   RMB     1       ; Temp for 16-bit calculations
 TEMP_X_LO   RMB     1
 TEMP_A      RMB     1       ; General purpose temp for ACCA
 TEMP_B      RMB     1       ; General purpose temp for ACCB
+
+H4C_ADDR_SAVE RMB   2       ; Safe temp storage for HANDLE_4_CELL's base address
+UCS_TEMP_A    RMB   1       ; Private temp var for UPDATE_CELL_SUB
+UCS_TEMP_B    RMB   1       ; Private temp var for UPDATE_CELL_SUB
+
 * NOTE: The following is a pseudo-instruction for clarity.
 * The assembler must expand 'ABX' into a valid 16-bit addition.
 * For example:
@@ -330,8 +334,4 @@ P2X2_Y      RMB     1       ; Y-coordinate (0-47)
 P2X2_MODE   RMB     1       ; Plot mode ($00=Clear, $01=Set, $FF=Invert)
 P2X2_PAT    RMB     1       ; 2x2 pattern to plot
 
-H4C_ADDR_SAVE RMB   2       ; Safe temp storage for HANDLE_4_CELL's base address
-
-UCS_TEMP_A    RMB   1       ; Private temp var for UPDATE_CELL_SUB
-UCS_TEMP_B    RMB   1       ; Private temp var for UPDATE_CELL_SUB
             END
