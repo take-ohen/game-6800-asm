@@ -1,9 +1,97 @@
             ORG     $2200
 
 ****************************************************************
+* SECTION 1: PUBLIC API
+****************************************************************
+
+****************************************************************
+* PSET4X4 - Plot a 4x4 sprite pattern
+*
+* Entry: Parameters set in the PSET_PARAMS block.
+*        PSET_X, PSET_Y: Top-left coordinate of the 4x4 sprite.
+*        PSET_MODE:      Plot mode.
+*        PSET_PAT1:      Right half pattern (Top-Right, Bottom-Right).
+*        PSET_PAT2:      Left half pattern (Top-Left, Bottom-Left).
+*
+* Note: This routine reuses the PSET_PARAMS block to pass
+*       data to the PSET2X2 subroutine. It saves and restores
+*       original parameter values to be non-destructive.
+****************************************************************
+PSET4X4:
+* --- Save original parameters ---
+            LDAA    PSET_X
+            STAA    P4X4_TEMP_X     ; Save original X
+            LDAA    PSET_Y
+            STAA    P4X4_TEMP_Y     ; Save original Y
+            LDX     PSET_PAT1       ; Use X reg to save both pattern bytes
+            STX     P4X4_TEMP_PAT   ; Save original PAT1 and PAT2
+
+* --- 1. Plot Top-Left 2x2 quadrant ---
+* Coords (X, Y) are already correct. Mode is already correct.
+* Extract and set pattern (upper nibble of original PSET_PAT2).
+            LDAA    P4X4_TEMP_PAT+1 ; Load original PAT2 (Left half)
+            LSRA
+            LSRA
+            LSRA
+            LSRA                    ; A = Top-Left 2x2 pattern
+            STAA    PSET_PAT1       ; Set pattern for PSET2X2
+            JSR     PSET2X2
+
+* --- 2. Plot Top-Right 2x2 quadrant ---
+* Set coordinates to (X+2, Y).
+            LDAA    P4X4_TEMP_X     ; Restore original X
+            ADDA    #2
+            STAA    PSET_X
+* Extract and set pattern (upper nibble of original PSET_PAT1).
+            LDAA    P4X4_TEMP_PAT   ; Load original PAT1 (Right half)
+            LSRA
+            LSRA
+            LSRA
+            LSRA                    ; A = Top-Right 2x2 pattern
+            STAA    PSET_PAT1
+            JSR     PSET2X2
+
+* --- 3. Plot Bottom-Left 2x2 quadrant ---
+* Set coordinates to (X, Y+2).
+            LDAA    P4X4_TEMP_X     ; Restore original X
+            STAA    PSET_X
+            LDAA    P4X4_TEMP_Y     ; Restore original Y
+            ADDA    #2
+            STAA    PSET_Y
+* Extract and set pattern (lower nibble of original PSET_PAT2).
+            LDAA    P4X4_TEMP_PAT+1 ; Load original PAT2 (Left half)
+            ANDA    #$0F            ; A = Bottom-Left 2x2 pattern
+            STAA    PSET_PAT1
+            JSR     PSET2X2
+
+* --- 4. Plot Bottom-Right 2x2 quadrant ---
+* Set coordinates to (X+2, Y+2).
+            LDAA    P4X4_TEMP_X     ; Restore original X
+            ADDA    #2
+            STAA    PSET_X
+* Y is already Y+2 from the previous step.
+* Extract and set pattern (lower nibble of original PSET_PAT1).
+            LDAA    P4X4_TEMP_PAT   ; Load original PAT1 (Right half)
+            ANDA    #$0F            ; A = Bottom-Right 2x2 pattern
+            STAA    PSET_PAT1
+            JSR     PSET2X2
+
+* --- Restore original parameters and return ---
+            LDAA    P4X4_TEMP_X     ; Restore original X
+            STAA    PSET_X
+            LDAA    P4X4_TEMP_Y     ; Restore original Y
+            STAA    PSET_Y
+            LDX     P4X4_TEMP_PAT   ; Restore original PAT1 and PAT2
+            STX     PSET_PAT1
+            RTS
+
+****************************************************************
 * PSET2X2 - Plot a 2x2 sprite pattern
 *
 * Entry: Parameters set in the PSET_PARAMS block.
+*        PSET_X, PSET_Y: Top-left coordinate of the 2x2 sprite.
+*        PSET_MODE:      Plot mode.
+*        PSET_PAT1:      4-bit pattern for the 2x2 sprite.
 ****************************************************************
 PSET2X2:
 * --- Step 1: Classify the case based on coordinate parity ---
@@ -29,8 +117,9 @@ Y_IS_EVEN:
 
 
 ****************************************************************
-* Placeholder Handlers for each case
+* SECTION 2: INTERNAL SUBROUTINES
 ****************************************************************
+
 HANDLE_1_CELL:
 * This is the optimized path for when the 2x2 sprite fits perfectly
 * within a single character cell.
@@ -190,22 +279,22 @@ SHIFT_LOOP_4C:
             ASL     TEMP_X_LO
             ROL     TEMP_X_HI
             DECB
-            BNE     SHIFT_LOOP_4C
+            BNE     SHIFT_LOOP_4C ;TEMP_X = Y/2 *32
 
             LDAA    PSET_X
             LSRA                ; X_char = (X-1)/2
             ADDA    TEMP_X_LO
             STAA    TEMP_X_LO
             LDAA    TEMP_X_HI
-            ADCA    #$01        ; Add VRAM base address high byte ($10xx) and carry
+            ADCA    #$01        ; Add VRAM base address high byte and carry
             STAA    TEMP_X_HI
             LDX     TEMP_X_HI   ; X = Top-Left cell VRAM address
-            STX     H4C_ADDR_SAVE ; Save TL address in safe temp storage
+            STX     H4C_ADDR_SAVE ; Save Top-Left cell address
 
 * --- Generate pattern for TL cell (gets sprite's TL dot at cell's BR position) ---
             LDAA    PSET_PAT1   ; Load original pattern
             ANDA    #%0010      ; Isolate sprite's TL dot (bit 1)
-            ASLA                ; Shift to cell's BR dot position (bit 2)
+            ASLA                ; Shift to cell's BR dot position (bit 2) A = %0100
             JSR     UPDATE_CELL_SUB ; Pass pattern in ACCA
 
 * --- 2. UPDATE TOP-RIGHT CELL ---
@@ -214,9 +303,9 @@ SHIFT_LOOP_4C:
 * --- Generate pattern for TR cell (gets sprite's TR dot at cell's BL position) ---
             LDAA    PSET_PAT1   ; Load original pattern
             ANDA    #%1000      ; Isolate TR dot
-            LSRA                ; Shift bit 3 to bit 2
+            LSRA                ; Shift bit 3 to bit 2 (not a typo, this is wrong)
             LSRA                ; Shift bit 2 to bit 1
-            LSRA                ; Shift bit 1 to bit 0 (BL position)
+            LSRA                ; Shift bit 1 to bit 0 (BL position) A = %0001
             JSR     UPDATE_CELL_SUB ; Pass pattern in ACCA
 
 * --- 3. UPDATE BOTTOM-LEFT CELL ---
@@ -249,9 +338,6 @@ SHIFT_LOOP_4C:
             RTS
 
 
-****************************************************************
-* Common Subroutines
-****************************************************************
 UPDATE_CELL_SUB:
 * Entry: X = VRAM address, ACCA = Pattern to apply
             STAA    UCS_TEMP_A  ; Save the pattern to apply in its private temp
@@ -260,10 +346,13 @@ UPDATE_CELL_SUB:
             STAA    UCS_TEMP_B  ; Save current_pattern in private temp
             LDAA    UCS_TEMP_A  ; Restore pattern to apply into ACCA
             LDAB    PSET_MODE
+            CMPB    #$02
+            BEQ     MODE_OERVWR_SUB
             CMPB    #$01
             BEQ     MODE_SET_SUB
             CMPB    #$00
             BEQ     MODE_CLR_SUB
+* MODE_XOR_SUB:
             EORA    UCS_TEMP_B
             BRA     ENCODE_AND_WRITE
 MODE_SET_SUB:
@@ -275,15 +364,38 @@ MODE_CLR_SUB:
             STAA    UCS_TEMP_A  ; Use its own private temp, which is free now
             ANDB    UCS_TEMP_A
             TAB
+            BRA     ENCODE_AND_WRITE
+MODE_OERVWR_SUB:
+            LDAA    UCS_TEMP_A
 ENCODE_AND_WRITE:
             JSR     ENCODE_SUB_ONLY
             STAA    ,X
             RTS
 
+****************************************************************
+* DECODE_SUB - Convert a character code back to a 4-bit cell pattern.
+*
+*   This routine performs the inverse of ENCODE_SUB_ONLY. It takes a
+*   character code from VRAM and decodes it back into the original
+*   4-bit cell pattern, allowing for logical operations like OR, AND, XOR.
+*
+*   Character Code (ACCA input):
+*   A value from 0-15 read from VRAM.
+*
+*   Calculation: Pattern = (Character Code * 11) MOD 16
+*   This is the modular multiplicative inverse of "multiply by 3".
+*   Example: Code $0E (14)
+*   (14 * 11) MOD 16 = 154 MOD 16 = 10 -> ACCA = $0A (%1010)
+*
+*   Resulting Cell Pattern (ACCA output):
+*   Bit: 3  2  1  0
+*        |  |  |  |
+*        TR BR TL BL
+*
+* Entry: ACCA = Character code (0-15)
+* Return: ACCA = Cell pattern (0-15)
+****************************************************************
 DECODE_SUB:
-* Entry: ACCA = Character code | Return: ACCA = Cell pattern
-* This implements the modular inverse of "multiply by 3".
-* If the code is outside the 0-15 range, it is treated as blank ($00).
             CMPA    #15
             BHI     DECODE_BLANK ; If A > 15, it's not a graphic char
 
@@ -303,130 +415,66 @@ DECODE_BLANK:
             LDAA    #$00        ; Return blank pattern
             RTS
 
+****************************************************************
+* ENCODE_SUB_ONLY - Convert a 4-bit cell pattern to a character code.
+*
+*   This routine takes a 4-bit pattern representing the four dots
+*   in a 2x2 cell and converts it into a unique character code (0-15)
+*   for VRAM.
+*
+*   Cell Pattern (ACCA input):
+*   .-----------.
+*   | TL | TR |    Corresponds to a 4-bit value:
+*   |----+----|
+*   | BL | BR |    Bit: 3  2  1  0
+*   '-----------'       |  |  |  |
+*                       TR BR TL BL
+*
+*   Example: Pattern %1010 (TR and TL dots are on) -> ACCA = $0A (10)
+*
+*   Calculation: Character Code = (Pattern * 3) MOD 16
+*   Example: (10 * 3) MOD 16 = 30 MOD 16 = 14 -> ACCA = $0E
+*
+* Entry: ACCA = Cell pattern (0-15)
+* Return: ACCA = Character code (0-15)
+****************************************************************
 ENCODE_SUB_ONLY:
-* Entry: ACCA = Cell pattern | Return: ACCA = Character code
             STAA    TEMP_A
             ASLA
             ADDA    TEMP_A
             ANDA    #$0F
             RTS
 
+
 ****************************************************************
-* Temporary variables from PSET, reused here
+* SECTION 3: RAM VARIABLE DEFINITIONS
 ****************************************************************
+            ORG     $2500
+
+* --- Global Parameter Block for PSET routines ---
+PSET_PARAMS:
+PSET_X      RMB     1       ; X-coordinate (0-63)
+PSET_Y      RMB     1       ; Y-coordinate (0-47)
+PSET_MODE   RMB     1       ; Plot mode ($00=Clear, $01=Set, $02=Overwrite, $FF=Invert)
+PSET_PAT1   RMB     1       ; Primary pattern byte (2x2 pat / 4x4 right half)
+PSET_PAT2   RMB     1       ; Secondary pattern byte (4x4 left half)
+
+* --- PSET4X4 private temporary variables ---
+P4X4_TEMP_X   RMB   1       ; Stores original X for PSET4X4
+P4X4_TEMP_Y   RMB   1       ; Stores original Y for PSET4X4
+P4X4_TEMP_PAT RMB   2       ; Stores original pattern for PSET4X4
+
+* --- HANDLE_4_CELL private temporary variable ---
+H4C_ADDR_SAVE RMB   2       ; Stores top-left cell address for HANDLE_4_CELL
+
+* --- UPDATE_CELL_SUB private temporary variables ---
+UCS_TEMP_A    RMB   1       ; Stores pattern to apply
+UCS_TEMP_B    RMB   1       ; Stores current cell pattern
+
+* --- General purpose temporary variables ---
 TEMP_X_HI   RMB     1       ; Temp for 16-bit calculations
 TEMP_X_LO   RMB     1
 TEMP_A      RMB     1       ; General purpose temp for ACCA
 TEMP_B      RMB     1       ; General purpose temp for ACCB
-
-H4C_ADDR_SAVE RMB   2       ; Safe temp storage for HANDLE_4_CELL's base address
-UCS_TEMP_A    RMB   1       ; Private temp var for UPDATE_CELL_SUB
-UCS_TEMP_B    RMB   1       ; Private temp var for UPDATE_CELL_SUB
-
-P4X4_TEMP_X   RMB   1       ; Private temp for PSET4X4 original X
-P4X4_TEMP_Y   RMB   1       ; Private temp for PSET4X4 original Y
-P4X4_TEMP_PAT RMB   2       ; Private temp for PSET4X4 original pattern
-
-* NOTE: The following is a pseudo-instruction for clarity.
-* The assembler must expand 'ABX' into a valid 16-bit addition.
-* For example:
-*   STX  TEMP_X_HI
-*   ADDB TEMP_X_LO
-*   STAB TEMP_X_LO
-*   LDAA #0
-*   ADCA TEMP_X_HI
-*   LDX  TEMP_X_HI
-
-****************************************************************
-* PSET4X4 - Plot a 4x4 sprite pattern
-*
-* Entry: Parameters set in the PSET_PARAMS block.
-*        PSET_PAT1 = Right half pattern (TR, BR)
-*        PSET_PAT2 = Left half pattern (TL, BL)
-*
-* Note: This routine reuses the PSET_PARAMS block to pass
-*       data to the PSET2X2 subroutine. It saves and restores
-*       original parameter values to be non-destructive.
-****************************************************************
-PSET4X4:
-* --- Save original parameters ---
-            LDAA    PSET_X
-            STAA    P4X4_TEMP_X ; Save original X
-            LDAA    PSET_Y
-            STAA    P4X4_TEMP_Y ; Save original Y
-            LDX     PSET_PAT1   ; Use X reg to save both pattern bytes
-            STX     P4X4_TEMP_PAT ; Save original PAT1 and PAT2
-
-* --- 1. Plot Top-Left 2x2 quadrant ---
-* Coords (X, Y) are already correct
-* Mode is already correct
-* Extract and set pattern (upper nibble of original PSET_PAT2)
-            LDAA    P4X4_TEMP_PAT+1 ; Load original PAT2
-            LSRA
-            LSRA
-            LSRA
-            LSRA                ; A = Top-Left 2x2 pattern
-            STAA    PSET_PAT1
-            JSR     PSET2X2
-
-* --- 2. Plot Top-Right 2x2 quadrant ---
-* Set coordinates (X+2, Y)
-            LDAA    P4X4_TEMP_X ; Restore original X
-            ADDA    #2
-            STAA    PSET_X
-*         Y is unchanged from first call
-* Extract and set pattern (upper nibble of original PSET_PAT1)
-            LDAA    P4X4_TEMP_PAT   ; Load original PAT1
-            LSRA
-            LSRA
-            LSRA
-            LSRA                ; A = Top-Right 2x2 pattern
-            STAA    PSET_PAT1
-            JSR     PSET2X2
-
-* --- 3. Plot Bottom-Left 2x2 quadrant ---
-* Set coordinates (X, Y+2)
-            LDAA    P4X4_TEMP_X ; Restore original X
-            STAA    PSET_X
-            LDAA    P4X4_TEMP_Y ; Restore original Y
-            ADDA    #2
-            STAA    PSET_Y
-* Extract and set pattern (lower nibble of original PSET_PAT2)
-            LDAA    P4X4_TEMP_PAT+1 ; Load original PAT2
-            ANDA    #$0F        ; A = Bottom-Left 2x2 pattern
-            STAA    PSET_PAT1
-            JSR     PSET2X2
-
-* --- 4. Plot Bottom-Right 2x2 quadrant ---
-* Set coordinates (X+2, Y+2)
-            LDAA    P4X4_TEMP_X ; Restore original X
-            ADDA    #2
-            STAA    PSET_X
-*         Y is already Y+2 from previous step
-* Extract and set pattern (lower nibble of original PSET_PAT1)
-            LDAA    P4X4_TEMP_PAT   ; Load original PAT1
-            ANDA    #$0F        ; A = Bottom-Right 2x2 pattern
-            STAA    PSET_PAT1
-            JSR     PSET2X2
-
-* --- Restore original parameters and return ---
-            LDAA    P4X4_TEMP_X ; Restore original X
-            STAA    PSET_X
-            LDAA    P4X4_TEMP_Y ; Restore original Y
-            STAA    PSET_Y
-            LDX     P4X4_TEMP_PAT ; Restore original PAT1 and PAT2
-            STX     PSET_PAT1
-            RTS
-
-****************************************************************
-* Common Parameter Block for PSET routines
-****************************************************************
-            ORG     $2500
-PSET_PARAMS:
-PSET_X      RMB     1       ; X-coordinate (0-63)
-PSET_Y      RMB     1       ; Y-coordinate (0-47)
-PSET_MODE   RMB     1       ; Plot mode ($00=Clear, $01=Set, $FF=Invert)
-PSET_PAT1   RMB     1       ; Primary pattern byte (2x2 pat / 4x4 right half)
-PSET_PAT2   RMB     1       ; Secondary pattern byte (4x4 left half)
 
             END
