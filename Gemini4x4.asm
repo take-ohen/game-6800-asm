@@ -30,7 +30,7 @@ PSET4X4:
 ; Coords (X, Y) are already correct. Mode is already correct.
 ; Extract and set pattern (upper nibble of original PSET_PAT2).
             ldaa    P4X4_TEMP_PAT+1 ; Load original PAT2 (Left half)
-            lsra
+            lsra                    ; 0->A->[C]
             lsra
             lsra
             lsra                    ; A = Top-Left 2x2 pattern
@@ -361,7 +361,7 @@ MODE_CLR_SUB:
             coma
             staa    UCS_TEMP_A  ; Use its own private temp, which is free now
             andb    UCS_TEMP_A
-            tab
+            tba
 ENCODE_AND_WRITE:
             jsr     ENCODE_SUB_ONLY
             staa    0,x
@@ -471,5 +471,7 @@ TEMP_X_HI   rmb     1       ; Temp for 16-bit calculations
 TEMP_X_LO   rmb     1
 TEMP_A      rmb     1       ; General purpose temp for ACCA
 TEMP_B      rmb     1       ; General purpose temp for ACCB
+
+TEMP_KEY    rmb     1       ; key buffer
 
             end
