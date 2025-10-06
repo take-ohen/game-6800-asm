@@ -125,25 +125,7 @@ HANDLE_1_CELL:
 ; within a single character cell.
 
 ; --- Calculate VRAM address for the cell (X/2, Y/2) ---
-            ldaa    PSET_Y      ; Y_char = Y / 2
-            lsra
-            staa    TEMP_X_LO
-            clr     TEMP_X_HI
-            ldab    #5
-SHIFT_LOOP_1C:
-            asl     TEMP_X_LO
-            rol     TEMP_X_HI
-            decb
-            bne     SHIFT_LOOP_1C ; TEMP_X_HI:LO now holds (Y_char * 32)
-
-            ldaa    PSET_X      ; X_char = X / 2
-            lsra
-            adda    TEMP_X_LO
-            staa    TEMP_X_LO
-            ldaa    TEMP_X_HI
-            adca    #$01
-            staa    TEMP_X_HI
-            ldx     TEMP_X_HI   ; X now holds the VRAM address
+            jsr     CALC_VRAM_ADDR
 
 ; --- RMW for the single cell ---
             ldaa    PSET_PAT1   ; Load the pattern to apply
@@ -158,25 +140,7 @@ HANDLE_2_H:
 ; right side of the left character cell.
 
 ; --- Calculate VRAM address for the left cell (X/2, Y/2) ---
-            ldaa    PSET_Y
-            lsra                ; Y_char = Y / 2
-            staa    TEMP_X_LO
-            clr     TEMP_X_HI
-            ldab    #5
-SHIFT_LOOP_2H_L:
-            asl     TEMP_X_LO
-            rol     TEMP_X_HI
-            decb
-            bne     SHIFT_LOOP_2H_L ; TEMP_X_HI:LO now holds (Y_char * 32)
-
-            ldaa    PSET_X
-            lsra                ; X_char = (X-1)/2, since X is odd
-            adda    TEMP_X_LO
-            staa    TEMP_X_LO
-            ldaa    TEMP_X_HI
-            adca    #$01
-            staa    TEMP_X_HI
-            ldx     TEMP_X_HI   ; X now holds the VRAM address for the left cell
+            jsr     CALC_VRAM_ADDR
 
 ; --- Generate pattern for the left cell ---
             ldaa    PSET_PAT1   ; Load original pattern
@@ -212,25 +176,7 @@ HANDLE_2_V:
 ; bottom side of the top character cell.
 
 ; --- Calculate VRAM address for the top cell (X/2, (Y-1)/2) ---
-            ldaa    PSET_Y
-            lsra                ; Y_char = (Y-1)/2, since Y is odd
-            staa    TEMP_X_LO
-            clr     TEMP_X_HI
-            ldab    #5
-SHIFT_LOOP_2V_T:
-            asl     TEMP_X_LO
-            rol     TEMP_X_HI
-            decb
-            bne     SHIFT_LOOP_2V_T ; TEMP_X_HI:LO now holds (Y_char * 32)
-
-            ldaa    PSET_X
-            lsra                ; X_char = X/2, since X is even
-            adda    TEMP_X_LO
-            staa    TEMP_X_LO
-            ldaa    TEMP_X_HI
-            adca    #$01
-            staa    TEMP_X_HI
-            ldx     TEMP_X_HI   ; X now holds the VRAM address for the top cell
+            jsr     CALC_VRAM_ADDR
 
 ; --- Generate pattern for the top cell ---
             ldaa    PSET_PAT1   ; Load original pattern
@@ -270,25 +216,7 @@ HANDLE_4_CELL:
 
 ; --- 1. UPDATE TOP-LEFT CELL ---
 ; --- Calculate VRAM address for the top-left cell (X/2, (Y-1)/2) ---
-            ldaa    PSET_Y
-            lsra                ; Y_char = (Y-1)/2
-            staa    TEMP_X_LO
-            clr     TEMP_X_HI
-            ldab    #5
-SHIFT_LOOP_4C:
-            asl     TEMP_X_LO
-            rol     TEMP_X_HI
-            decb
-            bne     SHIFT_LOOP_4C ;TEMP_X = Y/2 *32
-
-            ldaa    PSET_X
-            lsra                ; X_char = (X-1)/2
-            adda    TEMP_X_LO
-            staa    TEMP_X_LO
-            ldaa    TEMP_X_HI
-            adca    #$01        ; Add VRAM base address high byte and carry
-            staa    TEMP_X_HI
-            ldx     TEMP_X_HI   ; X = Top-Left cell VRAM address
+            jsr     CALC_VRAM_ADDR
             stx     H4C_ADDR_SAVE ; Save Top-Left cell address
 
 ; --- Generate pattern for TL cell (gets sprite's TL dot at cell's BR position) ---
@@ -302,9 +230,9 @@ SHIFT_LOOP_4C:
             inx                 ; X = Top-Right cell VRAM address
 ; --- Generate pattern for TR cell (gets sprite's TR dot at cell's BL position) ---
             ldaa    PSET_PAT1   ; Load original pattern
-            anda    #%1000      ; Isolate TR dot
+            anda    #%1000      ; Isolate sprite's TR dot (bit 3)
             lsra                ; Shift bit 3 to bit 2
-            lsra                ; Shift bit 2 to bit 1
+            lsra                ; Shift bit 2 to bit 1 
             lsra                ; Shift bit 1 to bit 0 (BL position) A = %0001
             jsr     UPDATE_CELL_SUB ; Pass pattern in ACCA
 
@@ -337,6 +265,36 @@ SHIFT_LOOP_4C:
 
             rts
 
+;***************************************************************
+; CALC_VRAM_ADDR - Calculate VRAM address from PSET_X and PSET_Y
+;
+; Entry: PSET_X, PSET_Y
+; Exit:  X = VRAM address
+; Clobbers: A, B, TEMP_X_HI, TEMP_X_LO
+;***************************************************************
+CALC_VRAM_ADDR:
+; --- VRAM_ADDR = $0100 + (Y/2 * 32) + (X/2) ---
+
+; --- Calculate (Y/2 * 32) ---
+            ldaa    PSET_Y
+            lsra                ; Y_char = Y / 2
+            staa    TEMP_X_LO
+            clr     TEMP_X_HI
+            ldab    #5
+SHIFT_LOOP_CV:
+            asl     TEMP_X_LO
+            rol     TEMP_X_HI
+            decb
+            bne     SHIFT_LOOP_CV ; TEMP_X_HI:LO now holds (Y_char * 32)
+
+; --- Add (X/2) and VRAM base ($0100) ---
+            ldaa    PSET_X
+            lsra                ; X_char = X / 2
+            adda    TEMP_X_LO
+            adca    #$01        ; Add VRAM base address high byte and carry
+            staa    TEMP_X_HI   ; Store high byte
+            ldx     TEMP_X_HI   ; X now holds the VRAM address
+            rts
 
 UPDATE_CELL_SUB:
 ; Entry: X = VRAM address, ACCA = Pattern to apply
