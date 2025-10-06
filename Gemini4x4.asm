@@ -303,7 +303,7 @@ SHIFT_LOOP_4C:
 ; --- Generate pattern for TR cell (gets sprite's TR dot at cell's BL position) ---
             ldaa    PSET_PAT1   ; Load original pattern
             anda    #%1000      ; Isolate TR dot
-            lsra                ; Shift bit 3 to bit 2 (not a typo, this is wrong)
+            lsra                ; Shift bit 3 to bit 2
             lsra                ; Shift bit 2 to bit 1
             lsra                ; Shift bit 1 to bit 0 (BL position) A = %0001
             jsr     UPDATE_CELL_SUB ; Pass pattern in ACCA
