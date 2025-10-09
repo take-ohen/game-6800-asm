@@ -11,8 +11,12 @@
 ;***************************************************************
 ; RAM Variable Definitions
 ;***************************************************************
-            org     $3200       ; Main program's RAM area
+            org     $3300       ; Main program's RAM area
 
+SCORE       rmb     3           ; スコア (BCD 6桁)
+MAIN_TEMP_X rmb     2           ; MAINルーチン用のXレジスタ一時退避領域
+MAIN_TEMP_A rmb     1           ; Aレジスタの一時退避領域
+MAIN_TEMP_STR_PTR rmb 2         ; 文字列ポインタの一時退避領域
 PLAYER_X    rmb     1           ; 自機のX座標
 PLAYER_Y    rmb     1           ; 自機のY座標
 
@@ -40,6 +44,21 @@ CLRLOP:
             inx
             cpx     #$0400      ; VRAM end address + 1
             bne     CLRLOP
+
+; --- 1.5. Initialize and Draw Score Display ---
+            ; スコア変数を0で初期化
+            clr     SCORE
+            clr     SCORE+1
+            clr     SCORE+2
+            ; "SCORE:"を描画
+            ldx     #$0100+19   ; VRAMの右上あたり
+            ldab    #6          ; 文字数
+            stx     MAIN_TEMP_X ; JSRでXが破壊されるため退避
+            ldx     #SCORE_TEXT
+            jsr     DRAW_TEXT
+            ldx     MAIN_TEMP_X ; Xを復帰
+            ; スコアを初期描画
+            jsr     DRAW_SCORE
 
 ; --- 2. Initialize Player Position ---
             ldaa    #30         ; 初期X座標
@@ -226,6 +245,21 @@ NO_ENEMY_UPDATE:
             ; 命中！
             clr     BULLET_STATUS ; 弾を非アクティブに
             clr     ENEMY_STATUS  ; 敵を非アクティブに
+            ; --- スコア加算 (100点) ---
+            ldaa    SCORE+2         ; 下位2桁 (1の位, 10の位)
+            adda    #$00            ; 変更なし
+            staa    SCORE+2
+
+            ldaa    SCORE+1         ; 中位2桁 (100の位, 1000の位)
+            adda    #$01            ; 100の位に1を加算
+            daa                     ; BCD補正
+            staa    SCORE+1
+            bcc     SCORE_UPDATED   ; 繰り上がりがなければ更新描画へ
+
+            inc     SCORE           ; 10000の位に繰り上がりを反映
+
+SCORE_UPDATED:
+            jsr     DRAW_SCORE      ; スコア表示を更新
 
 NO_BULLET_COLLISION:
 
@@ -315,9 +349,76 @@ WAIT_LOOP:
             bra     GMLOP
 
 ;***************************************************************
+; Subroutines
+;***************************************************************
+
+; --- 文字列を描画するサブルーチン ---
+; Entry: X  = 描画する文字列の開始アドレス
+;        B  = 描画する文字数
+;        MAIN_TEMP_X にはVRAMの描画開始アドレスが設定されていること
+; Clobbers: A, B, X (MAIN_TEMP_X, MAIN_TEMP_A, MAIN_TEMP_STR_PTRも破壊)
+DRAW_TEXT:
+            stx     MAIN_TEMP_STR_PTR ; 文字列ポインタを保存
+DRAW_TEXT_LOOP:
+            ldx     MAIN_TEMP_STR_PTR ; 文字列ポインタを復帰
+            ldaa    0,x             ; 文字列から1文字ロード
+            staa    MAIN_TEMP_A     ; AレジスタをRAMに退避
+            inx                     ; 文字列ポインタをインクリメント
+            stx     MAIN_TEMP_STR_PTR ; 文字列ポインタを保存
+
+            ldx     MAIN_TEMP_X     ; VRAMアドレスをXにロード
+            ldaa    MAIN_TEMP_A     ; AレジスタをRAMから復帰
+            staa    0,x             ; VRAMに描画
+            inx                     ; VRAMアドレスをインクリメント
+            stx     MAIN_TEMP_X     ; VRAMアドレスを保存
+
+            decb
+            bne     DRAW_TEXT_LOOP
+            rts
+
+; --- スコア表示を描画するサブルーチン ---
+DRAW_SCORE:
+            ldx     #$0100+26       ; スコア表示VRAMアドレス
+            stx     MAIN_TEMP_STR_PTR ; VRAMポインタを一時保存
+            ldx     #SCORE          ; スコア変数ポインタをXにセット
+            ldab    #3              ; 3バイト(6桁)ループ
+
+DRAW_SCORE_LOOP:
+            ldaa    0,x             ; BCDデータをロード
+            staa    MAIN_TEMP_A     ; BCDデータをRAMに退避
+            inx                     ; 次のスコア変数のアドレスを指す
+            stx     MAIN_TEMP_X     ; スコアポインタを一時退避
+
+            ; 上位4ビット(左の桁)を描画
+            ldaa    MAIN_TEMP_A     ; BCDデータをRAMから復帰
+            lsra
+            lsra
+            lsra
+            lsra
+            oraa    #$30            ; ASCIIコードに変換
+            ldx     MAIN_TEMP_STR_PTR ; VRAMポインタを復帰
+            staa    0,x             ; VRAMに描画
+            inx                     ; VRAMポインタをインクリメント
+            stx     MAIN_TEMP_STR_PTR ; VRAMポインタを保存
+
+            ; 下位4ビット(右の桁)を描画
+            ldaa    MAIN_TEMP_A     ; BCDデータをRAMから復帰
+            anda    #$0F
+            oraa    #$30            ; ASCIIコードに変換
+            ldx     MAIN_TEMP_STR_PTR ; VRAMポインタを復帰
+            staa    0,x             ; VRAMに描画
+            inx                     ; VRAMポインタをインクリメント
+            stx     MAIN_TEMP_STR_PTR ; VRAMポインタを保存
+
+            ldx     MAIN_TEMP_X     ; 退避していたスコアポインタを復帰
+            decb
+            bne     DRAW_SCORE_LOOP
+            rts
+
+;***************************************************************
 ; Data Tables
 ;***************************************************************
-            org     $3300
+            org     $3400
 
 ; --- Sine Wave Table for Enemy Movement ---
 ; 32 steps, amplitude approx 12
@@ -326,6 +427,9 @@ SINE_TABLE:
             db   12,  12,  11,  10,   8,   7,   5,   2
             db    0,  -2,  -5,  -7,  -8, -10, -11, -12
             db  -12, -12, -11, -10,  -8,  -7,  -5,  -2
+
+SCORE_TEXT:
+            fcc "SCORE:"
 
 
             end
