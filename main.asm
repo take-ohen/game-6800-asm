@@ -11,7 +11,7 @@
 ;***************************************************************
 ; RAM Variable Definitions
 ;***************************************************************
-            org     $3100       ; Main program's RAM area
+            org     $3200       ; Main program's RAM area
 
 PLAYER_X    rmb     1           ; 自機のX座標
 PLAYER_Y    rmb     1           ; 自機のY座標
@@ -20,6 +20,11 @@ PLAYER_Y    rmb     1           ; 自機のY座標
 BULLET_STATUS rmb   1           ; 弾の状態 (0:非アクティブ, 1:アクティブ)
 BULLET_X    rmb     1           ; 弾のX座標
 BULLET_Y    rmb     1           ; 弾のY座標
+; --- Enemy Data ---
+ENEMY_STATUS rmb    1           ; 敵の状態 (0:非アクティブ, 1:アクティブ)
+ENEMY_X     rmb     1           ; 敵のX座標
+ENEMY_Y     rmb     1           ; 敵のY座標
+ENEMY_DX    rmb     1           ; 敵のX方向の移動量 (-1:左, +1:右)
 
 ;***************************************************************
 ; Program Entry Point
@@ -46,47 +51,12 @@ CLRLOP:
             ldaa    #0
             staa    BULLET_STATUS
 
-;***************************************************************
-; Game Loop
-;***************************************************************
+; --- 4. Initialize Enemy Status ---
+            ldaa    #0
+            staa    ENEMY_STATUS
+            staa    ENEMY_DX    ; ENEMY_DXも0で初期化
 
-GMLOP:
-; --- 2. Update Bullet ---
-            ldaa    BULLET_STATUS
-            beq     NO_BULLET_UPDATE ; 弾が非アクティブならスキップ
-
-; --- 2.1. Erase bullet at old position ---
-            ldaa    #$00        ; 消去モード
-            staa    PSET_MODE
-            ldaa    #$03        ; 弾のパターン (%0011)
-            staa    PSET_PAT1
-            ldaa    BULLET_X
-            staa    PSET_X
-            ldaa    BULLET_Y
-            staa    PSET_Y
-            jsr     PSET2X2
-
-; --- 2.2. Move bullet up ---
-            dec     BULLET_Y
-
-; --- 2.3. Check if bullet is off-screen ---
-            ldaa    BULLET_Y
-            cmpa    #0          ; Y座標が0になったか？ (画面上端)
-            bne     DRAW_BULLET ; 0でなければ描画へ
-            clr     BULLET_STATUS ; 0なら弾を非アクティブにする
-            bra     NO_BULLET_UPDATE
-
-; --- 2.4. Draw bullet at new position ---
-DRAW_BULLET:
-            ldaa    BULLET_Y
-            staa    PSET_Y
-            ldaa    #$01        ; 描画モード
-            staa    PSET_MODE
-            ; PSET_PAT1, PSET_X は前の処理から設定済み
-            jsr     PSET2X2
-
-NO_BULLET_UPDATE:
-; --- 1. Draw Player at current position ---
+; --- 4. Draw Initial Player ---
             ldaa    PLAYER_X    ; 自機のX座標をPSET_Xに設定
             staa    PSET_X
             ldaa    PLAYER_Y    ; 自機のY座標をPSET_Yに設定
@@ -99,10 +69,15 @@ NO_BULLET_UPDATE:
             staa    PSET_PAT2
             jsr     PSET4X4     ; 自機を描画
 
-            jsr     KEYSCN
-            staa    TEMP_KEY
+;***************************************************************
+; Game Loop
+;***************************************************************
 
-; --- 3. Erase Player at old position ---
+GMLOP:
+; ===============================================================
+; --- 1. 消去 (Erase) フェーズ ---
+; ===============================================================
+; --- 1.1. 古い自機を消去 ---
             ldaa    PLAYER_X
             staa    PSET_X
             ldaa    PLAYER_Y
@@ -115,7 +90,42 @@ NO_BULLET_UPDATE:
             staa    PSET_PAT2
             jsr     PSET4X4     ; 古い自機を消去
 
-; --- 4. Update Player Position ---
+; --- 1.2. 古い弾を消去 ---
+            ldaa    BULLET_STATUS
+            beq     NO_BULLET_ERASE ; 弾が非アクティブならスキップ
+            ldaa    #$00        ; 消去モード
+            staa    PSET_MODE
+            ldaa    #$03        ; 弾のパターン (%0011)
+            staa    PSET_PAT1
+            ldaa    BULLET_X
+            staa    PSET_X
+            ldaa    BULLET_Y
+            staa    PSET_Y
+            jsr     PSET2X2
+NO_BULLET_ERASE:
+
+; --- 1.3. 古い敵を消去 ---
+            ldaa    ENEMY_STATUS
+            beq     NO_ENEMY_ERASE      ; 敵が非アクティブならスキップ
+            ldaa    ENEMY_X
+            staa    PSET_X
+            ldaa    ENEMY_Y
+            staa    PSET_Y
+            ldaa    #0                  ; 消去モード
+            staa    PSET_MODE
+            ldaa    #$FF                ; 敵のパターン
+            staa    PSET_PAT1
+            jsr     PSET2X2
+NO_ENEMY_ERASE:
+
+; ===============================================================
+; --- 2. 更新 (Update) フェーズ ---
+; ===============================================================
+; --- 2.1. キー入力 ---
+            jsr     KEYSCN
+            staa    TEMP_KEY
+
+; --- 2.2. 自機の位置を更新 ---
             ldaa    TEMP_KEY    ; 左キーの処理
             bita    #KEYS_LEFT
             beq     NO_LEFT
@@ -123,7 +133,6 @@ NO_BULLET_UPDATE:
             cmpa    #0          ; 画面左端(0)かチェック
             beq     NO_LEFT     ; 左端なら移動しない
             dec     PLAYER_X    ; X座標をデクリメント
-
 NO_LEFT:
             ldaa    TEMP_KEY    ; 右キーの処理
             bita    #KEYS_RIGHT
@@ -132,17 +141,14 @@ NO_LEFT:
             cmpa    #60         ; 画面右端(63 - 4 + 1)かチェック
             bge     NO_RIGHT    ; 右端以上なら移動しない
             inc     PLAYER_X    ; X座標をインクリメント
-
 NO_RIGHT:
-; --- 4.5. Fire Bullet ---
+; --- 2.3. 弾の発射処理 ---
             ldaa    TEMP_KEY
             bita    #KEYS_BUTTON0
             beq     NO_FIRE     ; 発射ボタンが押されていなければスキップ
-
             ldaa    BULLET_STATUS
             cmpa    #0          ; 弾はすでに発射されているか？
             bne     NO_FIRE     ; はい、なので新たな弾は発射しない
-
             ldaa    #1          ; 弾の状態をアクティブにする
             staa    BULLET_STATUS
             ldaa    PLAYER_X    ; 弾の初期X座標をセット (自機の中央)
@@ -151,11 +157,115 @@ NO_RIGHT:
             ldaa    PLAYER_Y    ; 弾の初期Y座標をセット
             staa    BULLET_Y
 NO_FIRE:
-; --- 5. Draw Player at new position ---
+; --- 2.4. 弾の位置を更新 ---
+            ldaa    BULLET_STATUS
+            beq     NO_BULLET_UPDATE ; 弾が非アクティブならスキップ
+            dec     BULLET_Y
+            ldaa    BULLET_Y
+            bne     NO_BULLET_UPDATE ; 画面上端でなければ更新完了
+            clr     BULLET_STATUS    ; 画面上端に達したら非アクティブ化
+NO_BULLET_UPDATE:
+; --- 2.5. 敵の位置を更新 ---
+            ldaa    ENEMY_STATUS
+            beq     SPAWN_ENEMY     ; 敵が非アクティブなら出現処理へ
+
+; --- 敵がアクティブな場合の処理 ---
+UPDATE_ENEMY:
+            ; Y座標を下に移動
+            inc     ENEMY_Y
+            ldaa    ENEMY_Y
+            cmpa    #47             ; 画面下端かチェック
+            bne     UPDATE_ENEMY_X
+            ; 画面下端に到達したら消える
+            clr     ENEMY_STATUS
+            bra     NO_ENEMY_UPDATE ; このフレームではこれ以上更新しない
+
+UPDATE_ENEMY_X: ; サインカーブを使ってX座標を計算
+            ldaa    ENEMY_Y         ; Y座標をAレジスタにロード
+            anda    #$1F            ; 32で割った余りを計算 (テーブルのインデックス)
+            staa    LD_FROM_TBL+2   ;  ; A = SINE_TABLE[インデックス]
+LD_FROM_TBL:
+            ldaa    SINE_TABLE     
+            adda    #30             ; 中心X座標(30)にオフセットを加算
+            staa    ENEMY_X         ; 新しいX座標を保存
+            bra     NO_ENEMY_UPDATE ; 敵の更新完了
+
+SPAWN_ENEMY:
+            ldaa    #1              ; 敵をアクティブに
+            staa    ENEMY_STATUS
+            ldaa    #30             ; 初期X座標 (中央)
+            staa    ENEMY_X
+            ldaa    #0              ; 初期Y座標 (上端)
+            staa    ENEMY_Y
+NO_ENEMY_UPDATE:
+
+; ===============================================================
+; --- 3. 衝突判定 (Collision Detection) フェーズ ---
+; ===============================================================
+; --- 3.1. 弾と敵の当たり判定 ---
+            ldaa    BULLET_STATUS
+            beq     NO_BULLET_COLLISION ; 弾が非アクティブならスキップ
+            ldaa    ENEMY_STATUS
+            beq     NO_BULLET_COLLISION ; 敵が非アクティブならスキップ
+
+            ; 弾と敵が両方アクティブな場合のみ判定
+            ldaa    BULLET_X
+            suba    ENEMY_X
+            cmpa    #1          ; X座標の差が1より大きいか？
+            bgt     NO_BULLET_COLLISION
+            cmpa    #-1         ; X座標の差が-1より小さいか？
+            blt     NO_BULLET_COLLISION
+
+            ldaa    BULLET_Y
+            suba    ENEMY_Y
+            cmpa    #1          ; Y座標の差が1より大きいか？
+            bgt     NO_BULLET_COLLISION
+            cmpa    #-1         ; Y座標の差が-1より小さいか？
+            blt     NO_BULLET_COLLISION
+
+            ; 命中！
+            clr     BULLET_STATUS ; 弾を非アクティブに
+            clr     ENEMY_STATUS  ; 敵を非アクティブに
+
+NO_BULLET_COLLISION:
+
+; --- 3.2. 自機と敵の当たり判定 ---
+            ldaa    ENEMY_STATUS
+            beq     NO_PLAYER_COLLISION ; 敵が非アクティブならスキップ
+
+            ldaa    PLAYER_X
+            adda    #3          ; 自機の右端
+            suba    ENEMY_X     ; 敵の左端との差
+            blt     NO_PLAYER_COLLISION ; 自機が敵の完全に左なら衝突しない
+
+            ldaa    ENEMY_X
+            adda    #1          ; 敵の右端
+            suba    PLAYER_X    ; 自機の左端との差
+            blt     NO_PLAYER_COLLISION ; 敵が自機の完全に左なら衝突しない
+
+            ; --- Y座標の判定 ---
+            ldaa    PLAYER_Y
+            adda    #3          ; 自機の下端
+            suba    ENEMY_Y     ; 敵の上端との差
+            blt     NO_PLAYER_COLLISION ; 自機が敵の完全に上なら衝突しない
+
+            ldaa    ENEMY_Y
+            adda    #1          ; 敵の下端
+            suba    PLAYER_Y    ; 自機の上端との差
+            blt     NO_PLAYER_COLLISION ; 敵が自機の完全に上なら衝突しない
+
+            rts                 ; 衝突したらゲーム終了 (モニタに戻る)
+
+NO_PLAYER_COLLISION:
+
+; ===============================================================
+; --- 3. 描画 (Draw) フェーズ ---
+; ===============================================================
+; --- 3.1. 新しい自機を描画 ---
             ldaa    PLAYER_X    ; 自機のX座標をPSET_Xに設定
             staa    PSET_X
             ldaa    PLAYER_Y    ; 自機のY座標をPSET_Yに設定
-            staa    PSET_Y 
+            staa    PSET_Y
             ldaa    #$01        ; 描画モード (Set)
             staa    PSET_MODE
             ldaa    #%01100010  ; 自機パターンの右半分 (正しいパターン)
@@ -164,6 +274,58 @@ NO_FIRE:
             staa    PSET_PAT2
             jsr     PSET4X4     ; 自機を描画
 
+; --- 3.2. 新しい弾を描画 ---
+            ldaa    BULLET_STATUS
+            beq     NO_BULLET_DRAW ; 弾が非アクティブならスキップ
+            ldaa    #$01        ; 描画モード
+            staa    PSET_MODE
+            ldaa    #$03        ; 弾のパターン
+            staa    PSET_PAT1
+            ldaa    BULLET_X
+            staa    PSET_X
+            ldaa    BULLET_Y
+            staa    PSET_Y
+            jsr     PSET2X2
+NO_BULLET_DRAW:
+
+; --- 3.3. 新しい敵を描画 ---
+            ldaa    ENEMY_STATUS
+            beq     NO_ENEMY_DRAW
+            ldaa    ENEMY_X
+            staa    PSET_X
+            ldaa    ENEMY_Y
+            staa    PSET_Y
+            ldaa    #1          ; 描画色
+            staa    PSET_MODE
+            ldaa    #$FF
+            staa    PSET_PAT1
+            jsr     PSET2X2     ; 2x2の正方形を描画
+NO_ENEMY_DRAW:
+
+
+
+; ===============================================================
+; --- 4. ウェイト (Wait) ---
+; ===============================================================
+            ldx     #$1000      ; ウェイト時間調整用の値
+WAIT_LOOP:
+            dex
+            bne     WAIT_LOOP
+
             bra     GMLOP
+
+;***************************************************************
+; Data Tables
+;***************************************************************
+            org     $3300
+
+; --- Sine Wave Table for Enemy Movement ---
+; 32 steps, amplitude approx 12
+SINE_TABLE:
+            db    0,   2,   5,   7,   8,  10,  11,  12
+            db   12,  12,  11,  10,   8,   7,   5,   2
+            db    0,  -2,  -5,  -7,  -8, -10, -11, -12
+            db  -12, -12, -11, -10,  -8,  -7,  -5,  -2
+
 
             end
