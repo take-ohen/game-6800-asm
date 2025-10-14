@@ -7,6 +7,7 @@
 ; within the file ($2200 for code, $2500 for RAM).
             include "gemini4x4.asm"
             include "keyscan.asm"
+            include "sound_fx.asm"
 
 ;***************************************************************
 ; RAM Variable Definitions
@@ -29,6 +30,15 @@ ENEMY_STATUS rmb    1           ; 敵の状態 (0:非アクティブ, 1:アク�
 ENEMY_X     rmb     1           ; 敵のX座標
 ENEMY_Y     rmb     1           ; 敵のY座標
 ENEMY_DX    rmb     1           ; 敵のX方向の移動量 (-1:左, +1:右)
+
+; --- Sound FX Parameters (Fixed Memory Location) ---
+SND_PARAM_DUR   rmb 1           ; 音の長さ
+SND_PARAM_PITCH rmb 1           ; 開始ピッチ
+SND_PARAM_STEP  rmb 1           ; ピッチ変化量
+
+; --- Sound FX Internal Variables ---
+            ; sound_fx.asmで定義された変数がここに配置される
+            ; (SND_SAMPLE_COUNTER, SND_DELAY_VAR, etc.)
 
 ;***************************************************************
 ; Program Entry Point
@@ -175,14 +185,24 @@ NO_RIGHT:
             staa    BULLET_X
             ldaa    PLAYER_Y    ; 弾の初期Y座標をセット
             staa    BULLET_Y
+            ; --- 発射音のパラメータを設定し、再生 ---
+            ldaa    #80             ; DURATION
+            staa    SND_PARAM_DUR
+            ldaa    #10             ; PITCH
+            staa    SND_PARAM_PITCH
+            ldaa    #240            ; PITCH_STEP
+            staa    SND_PARAM_STEP
+            jsr     PLAY_WAVE
+
 NO_FIRE:
 ; --- 2.4. 弾の位置を更新 ---
             ldaa    BULLET_STATUS
             beq     NO_BULLET_UPDATE ; 弾が非アクティブならスキップ
             dec     BULLET_Y
-            ldaa    BULLET_Y
-            bne     NO_BULLET_UPDATE ; 画面上端でなければ更新完了
-            clr     BULLET_STATUS    ; 画面上端に達したら非アクティブ化
+            ldaa    BULLET_Y         ; Y座標をロード
+            cmpa    #1               ; Y座標が1かチェック
+            bne     NO_BULLET_UPDATE ; 1でなければ更新完了
+            clr     BULLET_STATUS    ; 1に達したら非アクティブ化
 NO_BULLET_UPDATE:
 ; --- 2.5. 敵の位置を更新 ---
             ldaa    ENEMY_STATUS
@@ -246,6 +266,15 @@ NO_ENEMY_UPDATE:
             clr     BULLET_STATUS ; 弾を非アクティブに
             clr     ENEMY_STATUS  ; 敵を非アクティブに
             ; --- スコア加算 (100点) ---
+            ; --- 爆発音のパラメータを設定し、再生 ---
+            ldaa    #110             ; DURATION
+            staa    SND_PARAM_DUR
+            ldaa    #200            ; PITCH
+            staa    SND_PARAM_PITCH
+            ldaa    #160            ; PITCH_STEP
+            staa    SND_PARAM_STEP
+            jsr     PLAY_WAVE
+
             ldaa    SCORE+2         ; 下位2桁 (1の位, 10の位)
             adda    #$00            ; 変更なし
             staa    SCORE+2
@@ -414,6 +443,7 @@ DRAW_SCORE_LOOP:
             decb
             bne     DRAW_SCORE_LOOP
             rts
+
 
 ;***************************************************************
 ; Data Tables
