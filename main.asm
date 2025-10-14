@@ -142,9 +142,11 @@ NO_BULLET_ERASE:
             staa    PSET_Y
             ldaa    #0                  ; 消去モード
             staa    PSET_MODE
-            ldaa    #$FF                ; 敵のパターン
+            ldaa    #$FF                ; 消去パターン (全ビットを1に)
             staa    PSET_PAT1
-            jsr     PSET2X2
+            ldaa    #$FF
+            staa    PSET_PAT2
+            jsr     PSET4X4             ; 4x4で消去
 NO_ENEMY_ERASE:
 
 ; ===============================================================
@@ -358,11 +360,13 @@ NO_BULLET_DRAW:
             staa    PSET_X
             ldaa    ENEMY_Y
             staa    PSET_Y
-            ldaa    #1          ; 描画色
+            ldaa    #$01        ; 描画モード (Set)
             staa    PSET_MODE
-            ldaa    #$FF
+            ldaa    #ENEMY_PAT_R
             staa    PSET_PAT1
-            jsr     PSET2X2     ; 2x2の正方形を描画
+            ldaa    #ENEMY_PAT_L
+            staa    PSET_PAT2
+            jsr     PSET4X4     ; 4x4の敵パターンを描画
 NO_ENEMY_DRAW:
 
 
@@ -457,6 +461,11 @@ SINE_TABLE:
             db   12,  12,  11,  10,   8,   7,   5,   2
             db    0,  -2,  -5,  -7,  -8, -10, -11, -12
             db  -12, -12, -11, -10,  -8,  -7,  -5,  -2
+
+; --- Enemy Character Pattern ---
+; 4x4 grid, top-half, inverted V shape
+ENEMY_PAT_R     equ     %10010000  ; 敵パターンの右半分
+ENEMY_PAT_L     equ     %01100000  ; 敵パターンの左半分
 
 SCORE_TEXT:
             fcc "SCORE:"
