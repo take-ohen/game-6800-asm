@@ -17,7 +17,6 @@ DAC_PORT        equ     $EE80
 DURATION        equ     96      ; 音の全体の長さ (サンプル再生回数)
 PITCH_UPDATE_FREQ equ   4       ; 何サンプル毎にピッチを更新するか
 
-; 固定ピッチを使用するため、以下のパラメータは使用しない
 WAVE_LEN        equ     16      ; 波形テーブルの長さ
 
 ;-------------------------------------------------
@@ -59,31 +58,21 @@ PLAY_WAVE:
             ldx     #WAVE_100       ; 最初は音量100%テーブルから開始 (Xレジスタはポインタとして使用)
             stx     WAVE_POINTER
 
+
 PLAY_LOOP:
             ;----------------------------------------
             ; 1. サンプル読み込み & DAC出力
             ;----------------------------------------
-            ldx     WAVE_POINTER
-            ldaa    0,x         ; サンプル値を取得
-            staa    DAC_PORT
-            jsr     DELAY       ; 現在のディレイ値でウェイト
+            ldaa    0,x             ; サンプル値を取得
+            staa    DAC_PORT            ; DACへ出力
+            jsr     DELAY               ; 現在のディレイ値でウェイト
 
             ;----------------------------------------
-            ; 2. 再生ポインタの更新 (WAVE_100内でのみループ)
-            ;----------------------------------------
-            inx                 ; ポインタを次に進める
-            cpx     #(WAVE_100 + WAVE_LEN)
-            bne     STORE_POINTER   ; 終端でなければそのまま保存
-            ldx     #WAVE_100       ; 終端ならポインタを先頭に戻す
-STORE_POINTER:
-            stx     WAVE_POINTER
-
-            ;----------------------------------------
-            ; 3. ピッチ更新 (間引き処理)
+            ; 2. ピッチ更新 (間引き処理)
             ;----------------------------------------
             dec     PITCH_UPDATE_CNT
             bne     UPDATE_COUNTER
-            ldaa    #PITCH_UPDATE_FREQ ; カウンタをリセット
+            ldaa    #PITCH_UPDATE_FREQ  ; カウンタをリセット
             staa    PITCH_UPDATE_CNT
             ; --- 実際のピッチ更新処理 ---
             ldaa    DELAY_VAR
@@ -91,9 +80,20 @@ STORE_POINTER:
             staa    DELAY_VAR
 
 UPDATE_COUNTER:
-            dec     SAMPLE_COUNTER
-            bne     PLAY_LOOP
+            ;----------------------------------------
+            ; 3. ループ制御 & 再生ポインタの更新
+            ;----------------------------------------
+            dec     SAMPLE_COUNTER      ; 残りサンプルカウンタを減らす
+            beq     PLAY_EXIT           ; 0なら再生終了
+            inx                         ; ポインタを次に進める
+            cpx     #(WAVE_100 + WAVE_LEN) ; 終端アドレスと比較
+            bne     STORE_POINTER       ; 終端でなければそのまま保存
+            ldx     #WAVE_100           ; 終端ならポインタを先頭に戻す
+STORE_POINTER:
+            stx     WAVE_POINTER        ; 更新したポインタをメモリに書き戻す
+            bra     PLAY_LOOP           ; Xレジスタの値を保持したままループ先頭へ
 
+PLAY_EXIT:
             clr     DAC_PORT        ; 再生終了後、DACをオフにする
             rts
 
