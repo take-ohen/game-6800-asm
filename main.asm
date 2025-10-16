@@ -12,11 +12,12 @@
 ;***************************************************************
 ; RAM Variable Definitions
 ;***************************************************************
-            org     $3300       ; Main program's RAM area
+            org     $3800       ; Main program's RAM area
 
 SCORE       rmb     3           ; スコア (BCD 6桁)
 MAIN_TEMP_X rmb     2           ; MAINルーチン用のXレジスタ一時退避領域
 MAIN_TEMP_A rmb     1           ; Aレジスタの一時退避領域
+MAIN_TEMP_B rmb     1           ; Aレジスタの一時退避領域
 MAIN_TEMP_STR_PTR rmb 2         ; 文字列ポインタの一時退避領域
 PLAYER_X    rmb     1           ; 自機のX座標
 PLAYER_Y    rmb     1           ; 自機のY座標
@@ -25,11 +26,35 @@ PLAYER_Y    rmb     1           ; 自機のY座標
 BULLET_STATUS rmb   1           ; 弾の状態 (0:非アクティブ, 1:アクティブ)
 BULLET_X    rmb     1           ; 弾のX座標
 BULLET_Y    rmb     1           ; 弾のY座標
-; --- Enemy Data ---
-ENEMY_STATUS rmb    1           ; 敵の状態 (0:非アクティブ, 1:アクティブ)
-ENEMY_X     rmb     1           ; 敵のX座標
-ENEMY_Y     rmb     1           ; 敵のY座標
-ENEMY_DX    rmb     1           ; 敵のX方向の移動量 (-1:左, +1:右)
+SPAWN_CNTR  rmb    1           ; 敵の出現タイミングを制御するカウンタ
+
+; --- New Enemy Array Data Structure (for refactoring) ---
+; --- Enemy Data Structure Definition (Offsets) ---
+ENEMY_S_TYPE    equ 0           ; 種類
+ENEMY_S_SIZE    equ 1           ; 大きさ
+ENEMY_S_STATUS  equ 2           ; 現在の状態
+ENEMY_S_TIMER   equ 3           ; 状態管理用タイマー
+ENEMY_S_X       equ 4           ; X座標
+ENEMY_S_Y       equ 5           ; Y座標
+ENEMY_S_DX      equ 6           ; X方向の移動量
+ENEMY_STRUCT_SIZE equ 7         ; 敵1体あたりのバイト数
+
+; (注: ROM領域の$3400とかぶらないように、敵配列はRAMの$3500に配置する)
+            org     $3500       ; Align enemy array to a page boundary
+MAX_ENEMIES     equ     4           ; 最大の敵の数
+ENEMY_ARRAY     rmb     MAX_ENEMIES * ENEMY_STRUCT_SIZE
+
+            org     $3800 + 40  ; ロケーションカウンタを元の位置の近くに戻す
+
+; --- Enemy State Constants ---
+ENEMY_STATE_INACTIVE  equ 0     ; 非アクティブ
+ENEMY_STATE_ENTERING  equ 1     ; 登場中
+ENEMY_STATE_WAITING   equ 2     ; 待機中
+ENEMY_STATE_ATTACKING equ 3     ; 攻撃中
+
+; --- Enemy Type Constants ---
+ENEMY_TYPE_SCOUT    equ 0       ; 偵察タイプ (サインカーブ降下)
+ENEMY_TYPE_FIGHTER  equ 1       ; 戦闘タイプ (待機＆攻撃)
 
 ; --- Sound FX Parameters (Fixed Memory Location) ---
 SND_PARAM_DUR   rmb 1           ; 音の長さ
@@ -61,12 +86,12 @@ CLRLOP:
             clr     SCORE+1
             clr     SCORE+2
             ; "SCORE:"を描画
-            ldx     #$0100+19   ; VRAMの右上あたり
+            ldx     #$0100+19   ; VRAMの右上あたり (VRAMアドレスは変更なし)
             ldab    #6          ; 文字数
-            stx     MAIN_TEMP_X ; JSRでXが破壊されるため退避
+            stx     MAIN_TEMP_X ; ($3803) JSRでXが破壊されるため退避
             ldx     #SCORE_TEXT
             jsr     DRAW_TEXT
-            ldx     MAIN_TEMP_X ; Xを復帰
+            ldx     MAIN_TEMP_X ; ($3803) Xを復帰
             ; スコアを初期描画
             jsr     DRAW_SCORE
 
@@ -81,9 +106,17 @@ CLRLOP:
             staa    BULLET_STATUS
 
 ; --- 4. Initialize Enemy Status ---
-            ldaa    #0
-            staa    ENEMY_STATUS
-            staa    ENEMY_DX    ; ENEMY_DXも0で初期化
+            ldaa    #10
+            staa    SPAWN_CNTR  ; 出現カウンタを初期化
+
+; --- 4.1. Initialize New Enemy Array ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES * ENEMY_STRUCT_SIZE
+INIT_ENEMY_ARRAY_LOOP:
+            clr     0,x
+            inx
+            decb
+            bne     INIT_ENEMY_ARRAY_LOOP
 
 ; --- 4. Draw Initial Player ---
             ldaa    PLAYER_X    ; 自機のX座標をPSET_Xに設定
@@ -134,11 +167,16 @@ GMLOP:
 NO_BULLET_ERASE:
 
 ; --- 1.3. 古い敵を消去 ---
-            ldaa    ENEMY_STATUS
-            beq     NO_ENEMY_ERASE      ; 敵が非アクティブならスキップ
-            ldaa    ENEMY_X
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+ERASE_ENEMY_LOOP:
+            stab    MAIN_TEMP_B
+            ldaa    ENEMY_S_STATUS,x
+            beq     NEXT_ENEMY_ERASE    ; 敵が非アクティブならスキップ
+
+            ldaa    ENEMY_S_X,x
             staa    PSET_X
-            ldaa    ENEMY_Y
+            ldaa    ENEMY_S_Y,x
             staa    PSET_Y
             ldaa    #0                  ; 消去モード
             staa    PSET_MODE
@@ -147,7 +185,19 @@ NO_BULLET_ERASE:
             ldaa    #$FF
             staa    PSET_PAT2
             jsr     PSET4X4             ; 4x4で消去
-NO_ENEMY_ERASE:
+
+NEXT_ENEMY_ERASE:
+            ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            ldab    MAIN_TEMP_B
+            decb
+            bne     ERASE_ENEMY_LOOP
 
 ; ===============================================================
 ; --- 2. 更新 (Update) フェーズ ---
@@ -207,66 +257,95 @@ NO_FIRE:
             clr     BULLET_STATUS    ; 1に達したら非アクティブ化
 NO_BULLET_UPDATE:
 ; --- 2.5. 敵の位置を更新 ---
-            ldaa    ENEMY_STATUS
-            beq     SPAWN_ENEMY     ; 敵が非アクティブなら出現処理へ
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+UPDATE_ENEMY_LOOP:
+            ldaa    ENEMY_S_STATUS,x
+            beq     NEXT_ENEMY_UPDATE   ; 非アクティブならスキップ
 
-; --- 敵がアクティブな場合の処理 ---
-UPDATE_ENEMY:
+            ; --- 敵がアクティブな場合の処理 (現在はSCOUTタイプのみ) ---
             ; Y座標を下に移動
-            inc     ENEMY_Y
-            ldaa    ENEMY_Y
+            inc     ENEMY_S_Y,x
+            ldaa    ENEMY_S_Y,x
             cmpa    #47             ; 画面下端かチェック
-            bne     UPDATE_ENEMY_X
+            bne     UPDATE_ENEMY_X_CALC
             ; 画面下端に到達したら消える
-            clr     ENEMY_STATUS
-            bra     NO_ENEMY_UPDATE ; このフレームではこれ以上更新しない
+            clr     ENEMY_S_STATUS,x
+            bra     NEXT_ENEMY_UPDATE ; この敵の更新は完了
 
-UPDATE_ENEMY_X: ; サインカーブを使ってX座標を計算
-            ldaa    ENEMY_Y         ; Y座標をAレジスタにロード
+UPDATE_ENEMY_X_CALC: ; サインカーブを使ってX座標を計算
+            ldaa    ENEMY_S_Y,x     ; Y座標をAレジスタにロード
             anda    #$1F            ; 32で割った余りを計算 (テーブルのインデックス)
-            staa    LD_FROM_TBL+2   ;  ; A = SINE_TABLE[インデックス]
-LD_FROM_TBL:
-            ldaa    SINE_TABLE     
-            adda    #30             ; 中心X座標(30)にオフセットを加算
-            staa    ENEMY_X         ; 新しいX座標を保存
-            bra     NO_ENEMY_UPDATE ; 敵の更新完了
+            staa    LD_FROM_SINE_TBL+2 ; 自己書き換え: 命令のオペランドをインデックスで上書き
+LD_FROM_SINE_TBL:
+            ldaa    SINE_TABLE      ; この命令が ldaa SINE_TABLE+index に書き換わる
 
-SPAWN_ENEMY:
-            ldaa    #1              ; 敵をアクティブに
-            staa    ENEMY_STATUS
-            ldaa    #30             ; 初期X座標 (中央)
-            staa    ENEMY_X
-            ldaa    #0              ; 初期Y座標 (上端)
-            staa    ENEMY_Y
-NO_ENEMY_UPDATE:
+            adda    #30             ; 中心X座標(30)にオフセットを加算
+            staa    ENEMY_S_X,x     ; 新しいX座標を保存
+
+NEXT_ENEMY_UPDATE:
+            ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            decb
+            bne     UPDATE_ENEMY_LOOP
+
+; --- 敵の出現制御 (更新ループの後に行う) ---
+            dec     SPAWN_CNTR
+            bne     NO_SPAWN_CALL
+            ldaa    #10             ; 10フレームごとに出現を試みる
+            staa    SPAWN_CNTR
+            jsr     SPAWN_ENEMY
+NO_SPAWN_CALL:
 
 ; ===============================================================
 ; --- 3. 衝突判定 (Collision Detection) フェーズ ---
 ; ===============================================================
 ; --- 3.1. 弾と敵の当たり判定 ---
             ldaa    BULLET_STATUS
-            beq     NO_BULLET_COLLISION ; 弾が非アクティブならスキップ
-            ldaa    ENEMY_STATUS
-            beq     NO_BULLET_COLLISION ; 敵が非アクティブならスキップ
+            beq     NO_BULLET_COLLISION_LOOP ; 弾が非アクティブならスキップ
 
-            ; 弾と敵が両方アクティブな場合のみ判定
+            ; --- 弾がアクティブな場合、全ての敵との当たり判定ループを開始 ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+BULLET_COLLISION_LOOP:
+            stab    MAIN_TEMP_B
+            ldaa    ENEMY_S_STATUS,x
+            beq     NEXT_ENEMY_COLLISION ; 敵が非アクティブなら次へ
+
+            ; --- X座標の当たり判定 (弾:2x2, 敵:4x4) ---
+            ; 条件: (BULLET_X + 1 >= ENEMY_X) AND (ENEMY_X + 3 >= BULLET_X)
             ldaa    BULLET_X
-            suba    ENEMY_X
-            cmpa    #1          ; X座標の差が1より大きいか？
-            bgt     NO_BULLET_COLLISION
-            cmpa    #-1         ; X座標の差が-1より小さいか？
-            blt     NO_BULLET_COLLISION
+            adda    #1                  ; 弾の右端
+            suba    ENEMY_S_X,x         ; - 敵の左端
+            blt     NEXT_ENEMY_COLLISION ; 弾が敵の完全に左なら衝突しない
 
+            ldaa    ENEMY_S_X,x
+            adda    #3                  ; 敵の右端
+            suba    BULLET_X            ; - 弾の左端
+            blt     NEXT_ENEMY_COLLISION ; 敵が弾の完全に左なら衝突しない
+
+            ; --- Y座標の当たり判定 ---
+            ; 条件: (BULLET_Y + 1 >= ENEMY_Y) AND (ENEMY_Y + 3 >= BULLET_Y)
             ldaa    BULLET_Y
-            suba    ENEMY_Y
-            cmpa    #1          ; Y座標の差が1より大きいか？
-            bgt     NO_BULLET_COLLISION
-            cmpa    #-1         ; Y座標の差が-1より小さいか？
-            blt     NO_BULLET_COLLISION
+            adda    #1                  ; 弾の下端
+            suba    ENEMY_S_Y,x         ; - 敵の上端
+            blt     NEXT_ENEMY_COLLISION ; 弾が敵の完全に上なら衝突しない
+
+            ldaa    ENEMY_S_Y,x
+            adda    #3                  ; 敵の下端
+            suba    BULLET_Y            ; - 弾の上端
+            blt     NEXT_ENEMY_COLLISION ; 敵が弾の完全に上なら衝突しない
 
             ; 命中！
             clr     BULLET_STATUS ; 弾を非アクティブに
-            clr     ENEMY_STATUS  ; 敵を非アクティブに
+            clr     ENEMY_S_STATUS,x  ; 敵を非アクティブに
+
             ; --- スコア加算 (100点) ---
             ; --- 爆発音のパラメータを設定し、再生 ---
             ldaa    #110             ; DURATION
@@ -291,37 +370,66 @@ NO_ENEMY_UPDATE:
 
 SCORE_UPDATED:
             jsr     DRAW_SCORE      ; スコア表示を更新
+            bra     NO_BULLET_COLLISION_LOOP ; 命中したので、このフレームでの他の敵との判定は不要
 
-NO_BULLET_COLLISION:
+NEXT_ENEMY_COLLISION:
+            ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            ldab    MAIN_TEMP_B
+            decb
+            bne     BULLET_COLLISION_LOOP
+
+NO_BULLET_COLLISION_LOOP:
 
 ; --- 3.2. 自機と敵の当たり判定 ---
-            ldaa    ENEMY_STATUS
-            beq     NO_PLAYER_COLLISION ; 敵が非アクティブならスキップ
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+PLAYER_COLLISION_LOOP:
+            ldaa    ENEMY_S_STATUS,x
+            beq     NEXT_PLAYER_COLLISION ; 敵が非アクティブなら次へ
 
+            ; --- X座標の当たり判定 (自機:4x4, 敵:4x4) ---
+            ; 条件: (PLAYER_X + 3 >= ENEMY_X) AND (ENEMY_X + 3 >= PLAYER_X)
             ldaa    PLAYER_X
-            adda    #3          ; 自機の右端
-            suba    ENEMY_X     ; 敵の左端との差
-            blt     NO_PLAYER_COLLISION ; 自機が敵の完全に左なら衝突しない
+            adda    #3                      ; 自機の右端
+            suba    ENEMY_S_X,x             ; - 敵の左端
+            blt     NEXT_PLAYER_COLLISION   ; 自機が敵の完全に左なら衝突しない
 
-            ldaa    ENEMY_X
-            adda    #1          ; 敵の右端
-            suba    PLAYER_X    ; 自機の左端との差
-            blt     NO_PLAYER_COLLISION ; 敵が自機の完全に左なら衝突しない
+            ldaa    ENEMY_S_X,x
+            adda    #3                      ; 敵の右端
+            suba    PLAYER_X                ; - 自機の左端
+            blt     NEXT_PLAYER_COLLISION   ; 敵が自機の完全に左なら衝突しない
 
-            ; --- Y座標の判定 ---
+            ; --- Y座標の当たり判定 ---
+            ; 条件: (PLAYER_Y + 3 >= ENEMY_Y) AND (ENEMY_Y + 3 >= PLAYER_Y)
             ldaa    PLAYER_Y
-            adda    #3          ; 自機の下端
-            suba    ENEMY_Y     ; 敵の上端との差
-            blt     NO_PLAYER_COLLISION ; 自機が敵の完全に上なら衝突しない
+            adda    #3                      ; 自機の下端
+            suba    ENEMY_S_Y,x             ; - 敵の上端
+            blt     NEXT_PLAYER_COLLISION   ; 自機が敵の完全に上なら衝突しない
 
-            ldaa    ENEMY_Y
-            adda    #1          ; 敵の下端
-            suba    PLAYER_Y    ; 自機の上端との差
-            blt     NO_PLAYER_COLLISION ; 敵が自機の完全に上なら衝突しない
+            ldaa    ENEMY_S_Y,x
+            adda    #3                      ; 敵の下端
+            suba    PLAYER_Y                ; - 自機の上端
+            blt     NEXT_PLAYER_COLLISION   ; 敵が自機の完全に上なら衝突しない
 
             rts                 ; 衝突したらゲーム終了 (モニタに戻る)
 
-NO_PLAYER_COLLISION:
+NEXT_PLAYER_COLLISION:
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            decb
+            bne     PLAYER_COLLISION_LOOP
 
 ; ===============================================================
 ; --- 3. 描画 (Draw) フェーズ ---
@@ -354,11 +462,16 @@ NO_PLAYER_COLLISION:
 NO_BULLET_DRAW:
 
 ; --- 3.3. 新しい敵を描画 ---
-            ldaa    ENEMY_STATUS
-            beq     NO_ENEMY_DRAW
-            ldaa    ENEMY_X
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+DRAW_ENEMY_LOOP:
+            stab    MAIN_TEMP_B
+            ldaa    ENEMY_S_STATUS,x
+            beq     NEXT_ENEMY_DRAW     ; 敵が非アクティブならスキップ
+
+            ldaa    ENEMY_S_X,x
             staa    PSET_X
-            ldaa    ENEMY_Y
+            ldaa    ENEMY_S_Y,x
             staa    PSET_Y
             ldaa    #$01        ; 描画モード (Set)
             staa    PSET_MODE
@@ -367,8 +480,18 @@ NO_BULLET_DRAW:
             ldaa    #ENEMY_PAT_L
             staa    PSET_PAT2
             jsr     PSET4X4     ; 4x4の敵パターンを描画
-NO_ENEMY_DRAW:
 
+NEXT_ENEMY_DRAW:
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            ldab    MAIN_TEMP_B
+            decb
+            bne     DRAW_ENEMY_LOOP
 
 
 ; ===============================================================
@@ -448,11 +571,46 @@ DRAW_SCORE_LOOP:
             bne     DRAW_SCORE_LOOP
             rts
 
+; --- 敵を一体出現させるサブルーチン ---
+; ENEMY_ARRAYの空きスロットを探し、敵データを初期化する
+; Clobbers: A, B, X
+SPAWN_ENEMY:
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+SPAWN_LOOP:
+            ldaa    ENEMY_S_STATUS,x
+            beq     FOUND_SLOT      ; ステータスが0 (INACTIVE) なら空きスロット
+            ; leax ENEMY_STRUCT_SIZE,x (This is a 6809 instruction)
+            ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            decb
+            bne     SPAWN_LOOP
+            rts                     ; 空きスロットがなければ終了
+
+FOUND_SLOT:
+            ; --- 敵データを初期化 ---
+            ldaa    #ENEMY_TYPE_SCOUT
+            staa    ENEMY_S_TYPE,x
+            ldaa    #4  ; 4x4 size
+            staa    ENEMY_S_SIZE,x
+            ldaa    #ENEMY_STATE_ENTERING ; 状態を「登場中」に
+            staa    ENEMY_S_STATUS,x
+            ldaa    #30 ; 初期X座標
+            staa    ENEMY_S_X,x
+            ldaa    #0  ; 初期Y座標
+            staa    ENEMY_S_Y,x
+            rts
 
 ;***************************************************************
 ; Data Tables
 ;***************************************************************
-            org     $3400
+            org     $3600
 
 ; --- Sine Wave Table for Enemy Movement ---
 ; 32 steps, amplitude approx 12
