@@ -37,7 +37,8 @@ ENEMY_S_TIMER   equ 3           ; 状態管理用タイマー
 ENEMY_S_X       equ 4           ; X座標
 ENEMY_S_Y       equ 5           ; Y座標
 ENEMY_S_DX      equ 6           ; X方向の移動量
-ENEMY_STRUCT_SIZE equ 7         ; 敵1体あたりのバイト数
+ENEMY_S_RESERV  equ 7           ; 予備
+ENEMY_STRUCT_SIZE equ 8         ; 敵1体あたりのバイト数
 
 ; (注: ROM領域の$3400とかぶらないように、敵配列はRAMの$3500に配置する)
             org     $3500       ; Align enemy array to a page boundary
@@ -171,6 +172,7 @@ NO_BULLET_ERASE:
             ldab    #MAX_ENEMIES
 ERASE_ENEMY_LOOP:
             stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
             ldaa    ENEMY_S_STATUS,x
             beq     NEXT_ENEMY_ERASE    ; 敵が非アクティブならスキップ
 
@@ -188,14 +190,16 @@ ERASE_ENEMY_LOOP:
 
 NEXT_ENEMY_ERASE:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
             ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     ERASE_ENEMY_LOOP
 
@@ -292,6 +296,7 @@ NEXT_ENEMY_UPDATE:
             inx
             inx
             inx
+            inx
             decb
             bne     UPDATE_ENEMY_LOOP
 
@@ -315,6 +320,7 @@ NO_SPAWN_CALL:
             ldab    #MAX_ENEMIES
 BULLET_COLLISION_LOOP:
             stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
             ldaa    ENEMY_S_STATUS,x
             beq     NEXT_ENEMY_COLLISION ; 敵が非アクティブなら次へ
 
@@ -374,14 +380,16 @@ SCORE_UPDATED:
 
 NEXT_ENEMY_COLLISION:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
             ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     BULLET_COLLISION_LOOP
 
@@ -428,6 +436,7 @@ NEXT_PLAYER_COLLISION:
             inx
             inx
             inx
+            inx
             decb
             bne     PLAYER_COLLISION_LOOP
 
@@ -466,6 +475,7 @@ NO_BULLET_DRAW:
             ldab    #MAX_ENEMIES
 DRAW_ENEMY_LOOP:
             stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
             ldaa    ENEMY_S_STATUS,x
             beq     NEXT_ENEMY_DRAW     ; 敵が非アクティブならスキップ
 
@@ -482,14 +492,16 @@ DRAW_ENEMY_LOOP:
             jsr     PSET4X4     ; 4x4の敵パターンを描画
 
 NEXT_ENEMY_DRAW:
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
             ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     DRAW_ENEMY_LOOP
 
@@ -589,6 +601,7 @@ SPAWN_LOOP:
             inx
             inx
             inx
+            inx
             decb
             bne     SPAWN_LOOP
             rts                     ; 空きスロットがなければ終了
@@ -603,7 +616,7 @@ FOUND_SLOT:
             staa    ENEMY_S_STATUS,x
             ldaa    #30 ; 初期X座標
             staa    ENEMY_S_X,x
-            ldaa    #0  ; 初期Y座標
+            ldaa    #2  ; 初期Y座標
             staa    ENEMY_S_Y,x
             rts
 
