@@ -21,41 +21,53 @@ MAIN_TEMP_B rmb     1           ; Aレジスタの一時退避領域
 MAIN_TEMP_STR_PTR rmb 2         ; 文字列ポインタの一時退避領域
 PLAYER_X    rmb     1           ; 自機のX座標
 PLAYER_Y    rmb     1           ; 自機のY座標
+PLAYER_LIVES rmb    1           ; プレイヤーの残機
 
 ; --- Bullet Data ---
 BULLET_STATUS rmb   1           ; 弾の状態 (0:非アクティブ, 1:アクティブ)
 BULLET_X    rmb     1           ; 弾のX座標
 BULLET_Y    rmb     1           ; 弾のY座標
 SPAWN_CNTR  rmb    1           ; 敵の出現タイミングを制御するカウンタ
+WAVE_TABLE_PTR rmb 2            ; ウェーブテーブルの現在位置を指すポインタ
 
-; --- New Enemy Array Data Structure (for refactoring) ---
-; --- Enemy Data Structure Definition (Offsets) ---
-ENEMY_S_TYPE    equ 0           ; 種類
-ENEMY_S_SIZE    equ 1           ; 大きさ
-ENEMY_S_STATUS  equ 2           ; 現在の状態
-ENEMY_S_TIMER   equ 3           ; 状態管理用タイマー
-ENEMY_S_X       equ 4           ; X座標
-ENEMY_S_Y       equ 5           ; Y座標
-ENEMY_S_DX      equ 6           ; X方向の移動量
-ENEMY_S_RESERV  equ 7           ; 予備
-ENEMY_STRUCT_SIZE equ 8         ; 敵1体あたりのバイト数
+; --- データ駆動型AI用 敵データ構造体定義 (オフセット) ---
+ENEMY_S_STATUS      equ 0       ; 状態 (0:非アクティブ, 1:アクティブ)
+ENEMY_S_X           equ 1       ; X座標
+ENEMY_S_Y           equ 2       ; Y座標
+ENEMY_S_PATH_PTR    equ 3       ; 現在実行中の移動パステーブルのアドレス (2バイト)
+ENEMY_S_PATH_TIMER  equ 5       ; 現在の移動ベクトルの持続フレーム数
+ENEMY_S_TRACK_ERR   equ 6       ; Bresenham追尾アルゴリズム用の誤差蓄積変数
+ENEMY_S_PARAM1      equ 7       ; 汎用パラメータ1 (追尾速度など)
+ENEMY_S_PARAM2      equ 8       ; 汎用パラメータ2
+ENEMY_S_BULLET_STATUS equ 9     ; 敵の弾の状態 (0:非アクティブ, 1:アクティブ)
+ENEMY_S_BULLET_X    equ 10      ; 敵の弾のX座標
+ENEMY_S_BULLET_Y    equ 11      ; 敵の弾のY座標
+ENEMY_STRUCT_SIZE   equ 12      ; 敵1体あたりのバイト数
 
-; (注: ROM領域の$3400とかぶらないように、敵配列はRAMの$3500に配置する)
-            org     $3500       ; Align enemy array to a page boundary
+; --- 新しいWave Table構造の定義 (オフセット) ---
+WAVE_T_INIT_X   equ 0           ; 初期X座標
+WAVE_T_PATH_PTR equ 1           ; 適用する移動パスのアドレス (2バイト)
+WAVE_T_DELAY    equ 3           ; 次の敵までの待機時間
+WAVE_T_SIZE     equ 4           ; 1エントリのバイト数
+
+; (注: ROM領域の$3400とかぶらないように、敵配列はRAMの$3900に配置する)
+            org     $3900       ; Align enemy array to a page boundary
 MAX_ENEMIES     equ     4           ; 最大の敵の数
 ENEMY_ARRAY     rmb     MAX_ENEMIES * ENEMY_STRUCT_SIZE
 
-            org     $3800 + 40  ; ロケーションカウンタを元の位置の近くに戻す
+            org     $3800 + 50  ; ロケーションカウンタを元の位置の近くに戻す
 
 ; --- Enemy State Constants ---
 ENEMY_STATE_INACTIVE  equ 0     ; 非アクティブ
-ENEMY_STATE_ENTERING  equ 1     ; 登場中
-ENEMY_STATE_WAITING   equ 2     ; 待機中
-ENEMY_STATE_ATTACKING equ 3     ; 攻撃中
+ENEMY_STATE_ACTIVE    equ 1     ; アクティブ (パス実行中)
+ENEMY_STATE_TRACKING  equ 2     ; アクティブ (プレイヤー追尾中)
 
-; --- Enemy Type Constants ---
-ENEMY_TYPE_SCOUT    equ 0       ; 偵察タイプ (サインカーブ降下)
-ENEMY_TYPE_FIGHTER  equ 1       ; 戦闘タイプ (待機＆攻撃)
+; --- 移動パステーブル用コマンド定義 ---
+PATH_END            equ $00     ; パスの終端。敵を非アクティブにする
+PATH_TRACK_PLAYER   equ $FE     ; プレイヤー追尾モード開始。次に速度パラメータ(1バイト)が続く
+PATH_LOOP           equ $FF     ; ループ。次にジャンプ先アドレス(2バイト)が続く
+
+; (注: 敵タイプはWAVEテーブルから削除され、パスによって挙動が決定される)
 
 ; --- Sound FX Parameters (Fixed Memory Location) ---
 SND_PARAM_DUR   rmb 1           ; 音の長さ
@@ -71,6 +83,14 @@ SND_PARAM_STEP  rmb 1           ; ピッチ変化量
 ; Main Program Code
 ;***************************************************************
             org     $3000       ; Main program's entry point
+PROGRAM_LOOP:
+            jsr     TITLE_SCREEN
+            jsr     MAIN
+            bra     PROGRAM_LOOP
+
+;***************************************************************
+; Main Game Subroutine
+;***************************************************************
 MAIN:
 ; --- 1. Clear VRAM ---
             ldx     #$0100      ; VRAM start address
@@ -96,6 +116,11 @@ CLRLOP:
             ; スコアを初期描画
             jsr     DRAW_SCORE
 
+; --- 1.6. Initialize and Draw Player Lives ---
+            ldaa    #3
+            staa    PLAYER_LIVES
+            jsr     DRAW_LIVES
+
 ; --- 2. Initialize Player Position ---
             ldaa    #30         ; 初期X座標
             staa    PLAYER_X
@@ -110,7 +135,11 @@ CLRLOP:
             ldaa    #10
             staa    SPAWN_CNTR  ; 出現カウンタを初期化
 
-; --- 4.1. Initialize New Enemy Array ---
+; --- 4.1. Initialize Wave System ---
+            ldx     #WAVE_TABLE
+            stx     WAVE_TABLE_PTR
+
+; --- 4.2. Initialize New Enemy Array ---
             ldx     #ENEMY_ARRAY
             ldab    #MAX_ENEMIES * ENEMY_STRUCT_SIZE
 INIT_ENEMY_ARRAY_LOOP:
@@ -119,7 +148,7 @@ INIT_ENEMY_ARRAY_LOOP:
             decb
             bne     INIT_ENEMY_ARRAY_LOOP
 
-; --- 4. Draw Initial Player ---
+; --- 5. Draw Initial Player ---
             ldaa    PLAYER_X    ; 自機のX座標をPSET_Xに設定
             staa    PSET_X
             ldaa    PLAYER_Y    ; 自機のY座標をPSET_Yに設定
@@ -193,15 +222,45 @@ NEXT_ENEMY_ERASE:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
             inx
+            ; add ENEMY_STRUCT_SIZE to X
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_ERASE:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_ERASE
             decb
             bne     ERASE_ENEMY_LOOP
+
+; --- 1.4. 古い敵弾を消去 ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+ERASE_ENEMY_BULLET_LOOP:
+            stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
+            ldaa    ENEMY_S_BULLET_STATUS,x
+            beq     NEXT_ENEMY_BULLET_ERASE ; 弾が非アクティブならスキップ
+
+            ldaa    #$00        ; 消去モード (Clear)
+            staa    PSET_MODE
+            ldaa    #$03        ; 弾のパターン (%0011)
+            staa    PSET_PAT1
+            ldaa    ENEMY_S_BULLET_X,x
+            staa    PSET_X
+            ldaa    ENEMY_S_BULLET_Y,x
+            staa    PSET_Y
+            jsr     PSET2X2
+
+NEXT_ENEMY_BULLET_ERASE:
+            ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_ERASE_B:
+            inx
+            deca
+            bne     ADD_LOOP_ERASE_B
+            decb
+            bne     ERASE_ENEMY_BULLET_LOOP
 
 ; ===============================================================
 ; --- 2. 更新 (Update) フェーズ ---
@@ -264,47 +323,57 @@ NO_BULLET_UPDATE:
             ldx     #ENEMY_ARRAY
             ldab    #MAX_ENEMIES
 UPDATE_ENEMY_LOOP:
+            stx     MAIN_TEMP_X
+            stab    MAIN_TEMP_B
             ldaa    ENEMY_S_STATUS,x
-            beq     NEXT_ENEMY_UPDATE   ; 非アクティブならスキップ
+            beq     NEXT_ENEMY_UPDATE       ; 非アクティブならスキップ
 
-            ; --- 敵がアクティブな場合の処理 (現在はSCOUTタイプのみ) ---
-            ; Y座標を下に移動
-            inc     ENEMY_S_Y,x
-            ldaa    ENEMY_S_Y,x
-            cmpa    #47             ; 画面下端かチェック
-            bne     UPDATE_ENEMY_X_CALC
-            ; 画面下端に到達したら消える
-            clr     ENEMY_S_STATUS,x
-            bra     NEXT_ENEMY_UPDATE ; この敵の更新は完了
-
-UPDATE_ENEMY_X_CALC: ; サインカーブを使ってX座標を計算
-            ldaa    ENEMY_S_Y,x     ; Y座標をAレジスタにロード
-            anda    #$1F            ; 32で割った余りを計算 (テーブルのインデックス)
-            staa    LD_FROM_SINE_TBL+2 ; 自己書き換え: 命令のオペランドをインデックスで上書き
-LD_FROM_SINE_TBL:
-            ldaa    SINE_TABLE      ; この命令が ldaa SINE_TABLE+index に書き換わる
-
-            adda    #30             ; 中心X座標(30)にオフセットを加算
-            staa    ENEMY_S_X,x     ; 新しいX座標を保存
+            ; --- 新しい汎用AIサブルーチンを呼び出す ---
+            jsr     UPDATE_ENEMY_AI
 
 NEXT_ENEMY_UPDATE:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_UPDATE:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_UPDATE
+            ldx     MAIN_TEMP_X
+            ldab    MAIN_TEMP_B
             decb
             bne     UPDATE_ENEMY_LOOP
 
+; --- 2.6. 敵弾の位置を更新 ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+UPDATE_ENEMY_BULLET_LOOP:
+            stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
+            ldaa    ENEMY_S_BULLET_STATUS,x
+            beq     NEXT_ENEMY_BULLET_UPDATE ; 弾が非アクティブならスキップ
+
+            inc     ENEMY_S_BULLET_Y,x  ; Y座標を下に移動
+            ldaa    ENEMY_S_BULLET_Y,x
+            cmpa    #47                 ; 画面下端かチェック
+            blt     NEXT_ENEMY_BULLET_UPDATE ; 画面内なら更新完了
+            clr     ENEMY_S_BULLET_STATUS,x  ; 画面外に出たら非アクティブ化
+
+NEXT_ENEMY_BULLET_UPDATE:
+            ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_UPD_B:
+            inx
+            deca
+            bne     ADD_LOOP_UPD_B
+            decb
+            bne     UPDATE_ENEMY_BULLET_LOOP
+
 ; --- 敵の出現制御 (更新ループの後に行う) ---
             dec     SPAWN_CNTR
-            bne     NO_SPAWN_CALL
-            ldaa    #10             ; 10フレームごとに出現を試みる
-            staa    SPAWN_CNTR
+            bne     NO_SPAWN_CALL   ; カウンタが0でなければ何もしない
+            ; カウンタが0になったら、ウェーブテーブルに従って敵の出現を試みる
             jsr     SPAWN_ENEMY
 NO_SPAWN_CALL:
 
@@ -324,27 +393,27 @@ BULLET_COLLISION_LOOP:
             ldaa    ENEMY_S_STATUS,x
             beq     NEXT_ENEMY_COLLISION ; 敵が非アクティブなら次へ
 
-            ; --- X座標の当たり判定 (弾:2x2, 敵:4x4) ---
-            ; 条件: (BULLET_X + 1 >= ENEMY_X) AND (ENEMY_X + 3 >= BULLET_X)
+            ; --- X座標の当たり判定 (弾:幅1, 敵:幅4) ---
+            ; 条件: (BULLET_X + 0 >= ENEMY_X) AND (ENEMY_X + 3 >= BULLET_X)
             ldaa    BULLET_X
-            adda    #1                  ; 弾の右端
+            ;adda    #0                  ; 弾の右端 (幅1なのでオフセット0)
             suba    ENEMY_S_X,x         ; - 敵の左端
             blt     NEXT_ENEMY_COLLISION ; 弾が敵の完全に左なら衝突しない
 
             ldaa    ENEMY_S_X,x
-            adda    #3                  ; 敵の右端
+            adda    #3                  ; 敵の右端 (幅4なのでオフセット3)
             suba    BULLET_X            ; - 弾の左端
             blt     NEXT_ENEMY_COLLISION ; 敵が弾の完全に左なら衝突しない
 
-            ; --- Y座標の当たり判定 ---
-            ; 条件: (BULLET_Y + 1 >= ENEMY_Y) AND (ENEMY_Y + 3 >= BULLET_Y)
+            ; --- Y座標の当たり判定 (弾:高さ2, 敵:高さ2) ---
+            ; 条件: (BULLET_Y + 1 >= ENEMY_Y) AND (ENEMY_Y + 1 >= BULLET_Y)
             ldaa    BULLET_Y
-            adda    #1                  ; 弾の下端
+            adda    #1                  ; 弾の下端 (高さ2なのでオフセット1)
             suba    ENEMY_S_Y,x         ; - 敵の上端
             blt     NEXT_ENEMY_COLLISION ; 弾が敵の完全に上なら衝突しない
 
             ldaa    ENEMY_S_Y,x
-            adda    #3                  ; 敵の下端
+            adda    #1                  ; 敵の下端 (高さ2なのでオフセット1)
             suba    BULLET_Y            ; - 弾の上端
             blt     NEXT_ENEMY_COLLISION ; 敵が弾の完全に上なら衝突しない
 
@@ -382,18 +451,62 @@ NEXT_ENEMY_COLLISION:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_COL:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_COL
             decb
             bne     BULLET_COLLISION_LOOP
 
 NO_BULLET_COLLISION_LOOP:
+
+; --- 3.1.5. 自機と敵弾の当たり判定 ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+PLAYER_BULLET_COLLISION_LOOP:
+            stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
+            ldaa    ENEMY_S_BULLET_STATUS,x
+            beq     NEXT_PLAYER_BULLET_COLLISION ; 弾が非アクティブなら次へ
+
+            ; --- X座標の当たり判定 (自機:幅4, 敵弾:幅1) ---
+            ; 条件: (PLAYER_X + 3 >= ENEMY_S_BULLET_X) AND (ENEMY_S_BULLET_X + 0 >= PLAYER_X)
+            ldaa    PLAYER_X
+            adda    #3                          ; 自機の右端
+            suba    ENEMY_S_BULLET_X,x          ; - 敵弾の左端
+            blt     NEXT_PLAYER_BULLET_COLLISION ; 自機が弾の完全に左なら衝突しない
+
+            ldaa    ENEMY_S_BULLET_X,x
+            ;adda    #0                         ; 敵弾の右端 (幅1なのでオフセット0)
+            suba    PLAYER_X                    ; - 自機の左端
+            blt     NEXT_PLAYER_BULLET_COLLISION ; 弾が自機の完全に左なら衝突しない
+
+            ; --- Y座標の当たり判定 (自機:高さ3, 敵弾:高さ2) ---
+            ; 条件: (PLAYER_Y + 2 >= ENEMY_S_BULLET_Y) AND (ENEMY_S_BULLET_Y + 1 >= PLAYER_Y)
+            ldaa    PLAYER_Y
+            adda    #2                          ; 自機の下端
+            suba    ENEMY_S_BULLET_Y,x          ; - 敵弾の上端
+            blt     NEXT_PLAYER_BULLET_COLLISION ; 自機が弾の完全に上なら衝突しない
+
+            ldaa    ENEMY_S_BULLET_Y,x
+            adda    #1                          ; 敵弾の下端
+            suba    PLAYER_Y                    ; - 自機の上端
+            blt     NEXT_PLAYER_BULLET_COLLISION ; 弾が自機の完全に上なら衝突しない
+
+            jsr     GAME_OVER           ; 衝突したらゲームオーバー処理へ
+            rts                         ; MAINサブルーチンを抜けてタイトルへ
+
+NEXT_PLAYER_BULLET_COLLISION:
+            ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_PCOL_B:
+            inx
+            deca
+            bne     ADD_LOOP_PCOL_B
+            decb
+            bne     PLAYER_BULLET_COLLISION_LOOP
 
 ; --- 3.2. 自機と敵の当たり判定 ---
             ldx     #ENEMY_ARRAY
@@ -402,41 +515,39 @@ PLAYER_COLLISION_LOOP:
             ldaa    ENEMY_S_STATUS,x
             beq     NEXT_PLAYER_COLLISION ; 敵が非アクティブなら次へ
 
-            ; --- X座標の当たり判定 (自機:4x4, 敵:4x4) ---
+            ; --- X座標の当たり判定 (自機:幅4, 敵:幅4) ---
             ; 条件: (PLAYER_X + 3 >= ENEMY_X) AND (ENEMY_X + 3 >= PLAYER_X)
             ldaa    PLAYER_X
-            adda    #3                      ; 自機の右端
+            adda    #3                      ; 自機の右端 (幅4なのでオフセット3)
             suba    ENEMY_S_X,x             ; - 敵の左端
             blt     NEXT_PLAYER_COLLISION   ; 自機が敵の完全に左なら衝突しない
 
             ldaa    ENEMY_S_X,x
-            adda    #3                      ; 敵の右端
+            adda    #3                      ; 敵の右端 (幅4なのでオフセット3)
             suba    PLAYER_X                ; - 自機の左端
             blt     NEXT_PLAYER_COLLISION   ; 敵が自機の完全に左なら衝突しない
 
-            ; --- Y座標の当たり判定 ---
-            ; 条件: (PLAYER_Y + 3 >= ENEMY_Y) AND (ENEMY_Y + 3 >= PLAYER_Y)
+            ; --- Y座標の当たり判定 (自機:高さ3, 敵:高さ2) ---
+            ; 条件: (PLAYER_Y + 2 >= ENEMY_Y) AND (ENEMY_Y + 1 >= PLAYER_Y)
             ldaa    PLAYER_Y
-            adda    #3                      ; 自機の下端
+            adda    #2                      ; 自機の下端 (高さ3なのでオフセット2)
             suba    ENEMY_S_Y,x             ; - 敵の上端
             blt     NEXT_PLAYER_COLLISION   ; 自機が敵の完全に上なら衝突しない
 
             ldaa    ENEMY_S_Y,x
-            adda    #3                      ; 敵の下端
+            adda    #1                      ; 敵の下端 (高さ2なのでオフセット1)
             suba    PLAYER_Y                ; - 自機の上端
             blt     NEXT_PLAYER_COLLISION   ; 敵が自機の完全に上なら衝突しない
 
-            rts                 ; 衝突したらゲーム終了 (モニタに戻る)
+            jsr     GAME_OVER           ; 衝突したらゲームオーバー処理へ
+            rts                         ; MAINサブルーチンを抜けてタイトルへ
 
 NEXT_PLAYER_COLLISION:
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_PCOL:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_PCOL
             decb
             bne     PLAYER_COLLISION_LOOP
 
@@ -494,22 +605,50 @@ DRAW_ENEMY_LOOP:
 NEXT_ENEMY_DRAW:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_DRAW:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_DRAW
             decb
             bne     DRAW_ENEMY_LOOP
+
+; --- 3.4. 新しい敵弾を描画 ---
+            ldx     #ENEMY_ARRAY
+            ldab    #MAX_ENEMIES
+DRAW_ENEMY_BULLET_LOOP:
+            stab    MAIN_TEMP_B
+            stx     MAIN_TEMP_X
+            ldaa    ENEMY_S_BULLET_STATUS,x
+            beq     NEXT_ENEMY_BULLET_DRAW ; 弾が非アクティブならスキップ
+
+            ldaa    #$01        ; 描画モード (Set)
+            staa    PSET_MODE
+            ldaa    #$03        ; 弾のパターン (%0011)
+            staa    PSET_PAT1
+            ldaa    ENEMY_S_BULLET_X,x
+            staa    PSET_X
+            ldaa    ENEMY_S_BULLET_Y,x
+            staa    PSET_Y
+            jsr     PSET2X2
+
+NEXT_ENEMY_BULLET_DRAW:
+            ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X
+            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_DRAW_B:
+            inx
+            deca
+            bne     ADD_LOOP_DRAW_B
+            decb
+            bne     DRAW_ENEMY_BULLET_LOOP
 
 
 ; ===============================================================
 ; --- 4. ウェイト (Wait) ---
 ; ===============================================================
-            ldx     #$1000      ; ウェイト時間調整用の値
+            ldx     #$1000     ; ウェイト時間調整用の値
 WAIT_LOOP:
             dex
             bne     WAIT_LOOP
@@ -517,9 +656,108 @@ WAIT_LOOP:
             bra     GMLOP
 
 ;***************************************************************
-; Subroutines
+; Game Over Routine
 ;***************************************************************
+GAME_OVER:
+; --- 1. プレイヤーの爆発音を再生 ---
+            ldaa    #150                ; DURATION
+            staa    SND_PARAM_DUR
+            ldaa    #220                ; PITCH
+            staa    SND_PARAM_PITCH
+            ldaa    #100                ; PITCH_STEP
+            staa    SND_PARAM_STEP
+            jsr     PLAY_WAVE
 
+; --- 2. 爆発エフェクト ---
+            ldab    #4                  ; 点滅回数
+EXPLOSION_LOOP:
+            ; --- 爆発パターンを描画 ---
+            stab    MAIN_TEMP_B
+            ldaa    PLAYER_X
+            staa    PSET_X
+            ldaa    PLAYER_Y
+            staa    PSET_Y
+            ldaa    #$01                ; 描画モード (Set)
+            staa    PSET_MODE
+            ldaa    #EXPLOSION_PAT_R
+            staa    PSET_PAT1
+            ldaa    #EXPLOSION_PAT_L
+            staa    PSET_PAT2
+            jsr     PSET4X4
+            jsr     WAIT_SHORT
+
+            ; --- 爆発パターンを消去 ---
+            ldaa    PLAYER_X
+            staa    PSET_X
+            ldaa    PLAYER_Y
+            staa    PSET_Y
+            ldaa    #$00                ; 消去モード (Clear)
+            staa    PSET_MODE
+            ldaa    #$FF
+            staa    PSET_PAT1
+            ldaa    #$FF
+            staa    PSET_PAT2
+            jsr     PSET4X4
+            jsr     WAIT_SHORT
+
+            ldab    MAIN_TEMP_B
+            decb
+            bne     EXPLOSION_LOOP
+
+; --- 3. "GAME OVER" テキストを描画 ---
+            ldx     #$0100 + (32*12) + 11 ; 画面中央あたり
+            ldab    #9
+            stx     MAIN_TEMP_X
+            ldx     #GAMEOVER_TEXT
+            jsr     DRAW_TEXT
+
+; --- 4. キー入力を待つ ---
+            ; 一定時間待ってからタイトルに戻る
+            ldab    #4
+WAIT_GO_LOOP:
+            jsr     WAIT_SHORT
+            decb
+            bne     WAIT_GO_LOOP
+            rts                 ; 呼び出し元(衝突判定箇所)に戻る
+
+;***************************************************************
+; Title Screen Routine
+;***************************************************************
+TITLE_SCREEN:
+; --- 1. Clear VRAM ---
+            ldx     #$0100      ; VRAM start address
+            clra
+TITLE_CLRLOP:
+            staa    0,x
+            inx
+            cpx     #$0400      ; VRAM end address + 1
+            bne     TITLE_CLRLOP
+
+; --- 2. Draw Title Text ---
+            ldx     #$0100 + (32*10) + 6 ; 画面中央あたり Y=10, X=9
+            ldab    #20                 ; "SHOOTING GAME" の文字数
+            stx     MAIN_TEMP_X
+            ldx     #TITLE_TEXT
+            jsr     DRAW_TEXT
+
+; --- 3. Draw Start Message ---
+            ldx     #$0100 + (32*15) + 9 ; タイトルの下 Y=15, X=9
+            ldab    #13                 ; "PRESS ANY KEY" の文字数
+            stx     MAIN_TEMP_X
+            ldx     #START_MSG_TEXT
+            jsr     DRAW_TEXT
+
+; --- 4. Wait for Key Press ---
+WAIT_KEY_PRESS:
+            jsr     KEYSCN
+            cmpa    #0
+            beq     WAIT_KEY_PRESS      ; 何も押されていなければ待機
+
+            rts                         ; 呼び出し元(PROGRAM_LOOP)に戻る
+
+;***************************************************************
+; Common Subroutines
+;***************************************************************
 ; --- 文字列を描画するサブルーチン ---
 ; Entry: X  = 描画する文字列の開始アドレス
 ;        B  = 描画する文字数
@@ -542,6 +780,37 @@ DRAW_TEXT_LOOP:
 
             decb
             bne     DRAW_TEXT_LOOP
+            rts
+
+; --- 何かキーが押されるまで待つサブルーチン ---
+WAIT_ANY_KEY:
+            jsr     KEYSCN
+            cmpa    #0
+            beq     WAIT_ANY_KEY      ; 何も押されていなければ待機
+            rts
+
+; --- 短時間ウェイト ---
+WAIT_SHORT:
+            ldx     #$4000
+WAIT_S_LOOP:
+            dex
+            bne     WAIT_S_LOOP
+            rts
+
+; --- 残機表示を描画するサブルーチン ---
+DRAW_LIVES:
+            ; "LIFE:"を描画
+            ldx     #$0100      ; VRAMの左上
+            ldab    #5          ; "LIFE:"の文字数
+            stx     MAIN_TEMP_X
+            ldx     #LIFE_TEXT
+            jsr     DRAW_TEXT
+
+            ; 残機数を描画
+            ldaa    PLAYER_LIVES
+            oraa    #$30        ; ASCIIコードに変換
+            ldx     #$0100+5    ; "LIFE:"の隣
+            staa    0,x
             rts
 
 ; --- スコア表示を描画するサブルーチン ---
@@ -586,60 +855,354 @@ DRAW_SCORE_LOOP:
 ; --- 敵を一体出現させるサブルーチン ---
 ; ENEMY_ARRAYの空きスロットを探し、敵データを初期化する
 ; Clobbers: A, B, X
+;           MAIN_TEMP_X, MAIN_TEMP_A, MAIN_TEMP_B
 SPAWN_ENEMY:
             ldx     #ENEMY_ARRAY
             ldab    #MAX_ENEMIES
 SPAWN_LOOP:
             ldaa    ENEMY_S_STATUS,x
             beq     FOUND_SLOT      ; ステータスが0 (INACTIVE) なら空きスロット
-            ; leax ENEMY_STRUCT_SIZE,x (This is a 6809 instruction)
-            ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
+            ldaa    #ENEMY_STRUCT_SIZE-1
+ADD_LOOP_SPAWN:
             inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
-            inx
+            deca
+            bne     ADD_LOOP_SPAWN
             decb
             bne     SPAWN_LOOP
-            rts                     ; 空きスロットがなければ終了
+            rts                     ; 空きスロットがなければ何もせず終了
 
 FOUND_SLOT:
-            ; --- 敵データを初期化 ---
-            ldaa    #ENEMY_TYPE_SCOUT
-            staa    ENEMY_S_TYPE,x
-            ldaa    #4  ; 4x4 size
-            staa    ENEMY_S_SIZE,x
-            ldaa    #ENEMY_STATE_ENTERING ; 状態を「登場中」に
+            ; --- 空きスロットが見つかったので、ウェーブテーブルからデータを読み込む ---
+            stx     MAIN_TEMP_X         ; 空きスロットのアドレスを退避
+            ldx     WAVE_TABLE_PTR      ; ウェーブテーブルのポインタをロード
+
+            ; --- 1. ウェーブテーブルからデータを読み出し、一時変数に退避 ---
+            ldaa    WAVE_T_INIT_X,x     ; 初期X座標
+            staa    MAIN_TEMP_A
+            ldaa    WAVE_T_PATH_PTR,x   ; パスアドレス(上位)
+            staa    MAIN_TEMP_STR_PTR
+            ldaa    WAVE_T_PATH_PTR+1,x ; パスアドレス(下位)
+            staa    MAIN_TEMP_STR_PTR+1
+
+            ; --- 2. 退避したデータを敵構造体に設定 ---
+            ldx     MAIN_TEMP_X         ; 空きスロットのアドレスを復帰
+            ldaa    MAIN_TEMP_A         ; 初期X座標を復帰
+            staa    ENEMY_S_X,x         ; 初期X座標を設定
+            ldaa    MAIN_TEMP_STR_PTR   ; パスアドレス(上位)を復帰
+            staa    ENEMY_S_PATH_PTR,x
+            ldaa    MAIN_TEMP_STR_PTR+1 ; パスアドレス(下位)を復帰
+            staa    ENEMY_S_PATH_PTR+1,x
+
+            ; --- 3. その他の初期値を設定 ---
+            ldaa    #ENEMY_STATE_ACTIVE ; 状態を「アクティブ」に
             staa    ENEMY_S_STATUS,x
-            ldaa    #30 ; 初期X座標
-            staa    ENEMY_S_X,x
-            ldaa    #2  ; 初期Y座標
-            staa    ENEMY_S_Y,x
+            clr     ENEMY_S_Y,x         ; 初期Y座標は0
+            clr     ENEMY_S_PATH_TIMER,x ; パスタイマーをクリア
+
+            ; --- 4. 次の出現カウンタを設定 ---
+            ldx     WAVE_TABLE_PTR      ; ウェーブテーブルのポインタをロード
+            ldaa    WAVE_T_DELAY,x      ; 次の待機時間
+            staa    SPAWN_CNTR          ; SPAWN_CNTRに設定
+
+            ; --- 5. ウェーブテーブルのポインタを更新 (WAVE_T_SIZE分加算) ---
+            ; (16ビット加算)
+            ldaa    #WAVE_T_SIZE
+            adda    WAVE_TABLE_PTR+1
+            staa    WAVE_TABLE_PTR+1
+            ldaa    #0
+            adca    WAVE_TABLE_PTR
+            staa    WAVE_TABLE_PTR
+
+            ; --- 6. ポインタが終端に達したら先頭に戻す ---
+            ; (16ビット比較)
+            ldx     WAVE_TABLE_PTR
+            cpx     #WAVE_TABLE_END
+            bne     SPAWN_DONE          ; ポインタが終端でなければ完了
+            ldx     #WAVE_TABLE         ; 終端に達したので先頭に戻す
+            stx     WAVE_TABLE_PTR
+
+SPAWN_DONE:
+            rts
+
+;***************************************************************
+; Enemy AI Subroutines
+;***************************************************************
+; --- データ駆動型 汎用敵AIサブルーチン ---
+; 敵の移動パステーブルを解釈・実行する
+; Entry: X = 敵構造体へのポインタ
+; Clobbers: A, B, X (ただしサブルーチン内で退避・復帰される)
+UPDATE_ENEMY_AI:
+            stx     MAIN_TEMP_X         ; 敵ポインタ(X)を退避
+
+            ; --- 状態によって処理を分岐 ---
+            ldaa    ENEMY_S_STATUS,x
+            cmpa    #ENEMY_STATE_TRACKING
+            bne     AI_PATH_MODE_CONTINUE ; 追尾モードでなければパスモードへ
+            jmp     AI_TRACKING_MODE    ; 追尾モードならジャンプ
+AI_PATH_MODE_CONTINUE:
+
+AI_PATH_MODE:
+            ; --- パス実行モード ---
+            ldaa    ENEMY_S_PATH_TIMER,x
+            bne     AI_PATH_TIMER_DEC   ; タイマーが0でなければデクリメントへ
+            jmp     AI_READ_NEXT_PATH   ; タイマーが0なら次のパスデータを読む
+
+AI_PATH_TIMER_DEC:
+            dec     ENEMY_S_PATH_TIMER,x ; タイマーをデクリメント
+            jmp     AI_EXIT              ; 今回のフレームは移動のみで終了
+
+AI_READ_NEXT_PATH:
+            ; 敵構造体から現在のパスポインタを読み出し、Xにセット
+            ldaa    ENEMY_S_PATH_PTR,x
+            staa    MAIN_TEMP_STR_PTR
+            ldaa    ENEMY_S_PATH_PTR+1,x
+            staa    MAIN_TEMP_STR_PTR+1
+            ldx     MAIN_TEMP_STR_PTR   ; Xにパスポインタをロード
+
+            ; パスデータを1バイト読み込み、コマンドを判定
+            ldaa    0,x                     ; パスデータを1バイト読み込み
+            cmpa    #PATH_END
+            beq     AI_CMD_END
+            cmpa    #PATH_TRACK_PLAYER
+            beq     AI_CMD_TRACK
+            cmpa    #PATH_LOOP
+            beq     AI_CMD_LOOP
+
+            ; コマンドでなければ移動ベクトルとして処理 (Xはパスデータを指したまま)
+            bra     AI_PROCESS_VECTOR
+
+AI_CMD_END:
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            clr     ENEMY_S_STATUS,x    ; 敵を非アクティブに
+            jmp     AI_EXIT
+
+AI_CMD_LOOP:
+            inx                         ; パスポインタをジャンプ先アドレス(上位)へ
+            ldab    0,x                 ; ジャンプ先アドレス(上位)
+            inx                         ; パスポインタをジャンプ先アドレス(下位)へ
+            ldaa    0,x
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            stab    ENEMY_S_PATH_PTR,x
+            staa    ENEMY_S_PATH_PTR+1,x
+            bra     AI_READ_NEXT_PATH   ; ループ先から再度パスを読み込む
+
+AI_CMD_TRACK:
+            ldaa    #ENEMY_STATE_TRACKING ; 状態を「追尾モード」に
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            staa    ENEMY_S_STATUS,x
+            clr     ENEMY_S_TRACK_ERR,x ; 追尾用の誤差カウンタをクリア
+            ; TODO: パスから追尾速度パラメータを読み込む処理
+            jmp     AI_EXIT
+
+AI_PROCESS_VECTOR:
+            ; Xはパスデータ(dX)を指している状態
+            ; 1. dX, dY, timerを適用
+            ldaa    0,x                 ; dX
+            stx     MAIN_TEMP_STR_PTR   ; パスポインタ(X)を退避
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            adda    ENEMY_S_X,x
+            staa    ENEMY_S_X,x         ; X座標を更新
+
+            ldx     MAIN_TEMP_STR_PTR   ; パスポインタを復帰
+            inx                         ; dYを指す
+            ldaa    0,x                 ; dY
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            adda    ENEMY_S_Y,x
+            staa    ENEMY_S_Y,x         ; Y座標を更新
+
+            ldx     MAIN_TEMP_STR_PTR   ; パスポインタを復帰
+            inx
+            inx                         ; 持続フレーム数を指す
+            ldaa    0,x                 ; 持続フレーム数
+            deca                        ; 1引いてタイマーにセット
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            staa    ENEMY_S_PATH_TIMER,x
+
+            ; 2. 敵構造体内のパスポインタを3バイト進める
+            ldx     MAIN_TEMP_STR_PTR   ; パスポインタを復帰
+            inx
+            inx
+            inx
+            stx     MAIN_TEMP_STR_PTR   ; 新しいパスポインタを退避
+            ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            ldaa    MAIN_TEMP_STR_PTR
+            staa    ENEMY_S_PATH_PTR,x
+            ldaa    MAIN_TEMP_STR_PTR+1
+            staa    ENEMY_S_PATH_PTR+1,x
+            bra     AI_EXIT
+
+AI_TRACKING_MODE:
+            ; --- 追尾モード (Bresenhamアルゴリズム応用) ---
+            ldx     MAIN_TEMP_X         ; 敵ポインタ(X)を復帰
+
+            ; 1. X方向の距離(deltaX)と移動方向を計算
+            ldaa    PLAYER_X
+            suba    ENEMY_S_X,x
+            bpl     DX_POSITIVE
+            nega                        ; マイナスなら絶対値に変換
+            ldab    #-1                 ; 移動方向は-1
+            bra     DX_DONE
+DX_POSITIVE:
+            ldab    #1                  ; 移動方向は+1
+DX_DONE:
+            staa    MAIN_TEMP_A         ; deltaXの絶対値を退避
+            stab    MAIN_TEMP_B         ; X方向の移動方向を退避
+
+            ; 2. Y方向の距離(deltaY)と移動方向を計算
+            ldaa    PLAYER_Y
+            suba    ENEMY_S_Y,x
+            bpl     DY_POSITIVE
+            nega                        ; マイナスなら絶対値に変換
+            ldab    #-1                 ; 移動方向は-1
+            bra     DY_DONE
+DY_POSITIVE:
+            ldab    #1                  ; 移動方向は+1
+DY_DONE:
+            ; AレジスタにdeltaYの絶対値, BレジスタにY方向の移動方向
+
+            ; 3. deltaX と deltaY を比較し、主軸・副軸を決定
+            cmpa    MAIN_TEMP_A         ; deltaY と deltaX を比較
+            bcc     X_IS_MAJOR          ; deltaY < deltaX ならXが主軸
+
+; --- Y軸が主軸の場合 (deltaY >= deltaX) ---
+Y_IS_MAJOR:
+            ; Y方向に移動
+            addb    ENEMY_S_Y,x
+            stab    ENEMY_S_Y,x
+            ; 誤差にdeltaXを加算
+            ldab    MAIN_TEMP_A         ; deltaXをロード
+            addb    ENEMY_S_TRACK_ERR,x
+            stab    ENEMY_S_TRACK_ERR,x
+            ; 誤差がdeltaYを超えたかチェック
+            cmpb    ENEMY_S_Y,x         ; (AにはdeltaYが残っている)
+            blt     AI_EXIT             ; 超えていなければ終了
+            ; X方向に移動
+            ldab    MAIN_TEMP_B         ; X方向の移動方向をロード
+            addb    ENEMY_S_X,x
+            stab    ENEMY_S_X,x
+            ; 誤差からdeltaYを減算
+            suba    ENEMY_S_TRACK_ERR,x
+            staa    ENEMY_S_TRACK_ERR,x
+            bra     AI_EXIT
+
+; --- X軸が主軸の場合 (deltaX > deltaY) ---
+X_IS_MAJOR:
+            ; AレジスタにdeltaY, BレジスタにY方向の移動方向
+            ; MAIN_TEMP_AにdeltaX, MAIN_TEMP_BにX方向の移動方向
+
+            ; X方向に移動
+            ldab    MAIN_TEMP_B         ; X方向の移動方向をロード
+            addb    ENEMY_S_X,x
+            stab    ENEMY_S_X,x
+            ; 誤差にdeltaYを加算
+            addb    ENEMY_S_TRACK_ERR,x ; (AにはdeltaYが残っている)
+            stab    ENEMY_S_TRACK_ERR,x
+            ; 誤差がdeltaXを超えたかチェック
+            ldab    MAIN_TEMP_A         ; deltaXをロード
+            cmpa    MAIN_TEMP_A         ; deltaY と deltaX を比較
+            blt     AI_EXIT             ; 超えていなければ終了
+            ; Y方向に移動
+            ldab    MAIN_TEMP_B         ; Y方向の移動方向をロード
+            addb    ENEMY_S_Y,x
+            stab    ENEMY_S_Y,x
+            ; 誤差からdeltaXを減算
+            ldaa    ENEMY_S_TRACK_ERR,x
+            suba    MAIN_TEMP_A         ; deltaXを減算
+            staa    ENEMY_S_TRACK_ERR,x
+
+AI_EXIT:
+            ldx     MAIN_TEMP_X         ; 最初に退避した敵ポインタを復帰
             rts
 
 ;***************************************************************
 ; Data Tables
 ;***************************************************************
-            org     $3600
+            org     $3700
 
-; --- Sine Wave Table for Enemy Movement ---
-; 32 steps, amplitude approx 12
-SINE_TABLE:
-            db    0,   2,   5,   7,   8,  10,  11,  12
-            db   12,  12,  11,  10,   8,   7,   5,   2
-            db    0,  -2,  -5,  -7,  -8, -10, -11, -12
-            db  -12, -12, -11, -10,  -8,  -7,  -5,  -2
+; --- 移動パステーブル ---
+; 各エントリは (dX, dY, 持続フレーム数) の3バイトで構成
+
+; サインカーブで降下し続けるパス
+PATH_SCOUT:
+            db   +2, +1, 1      ; SINE_TABLEの差分から計算したdX, dYは常に+1
+            db   +3, +1, 1
+            db   +2, +1, 1
+            db   +1, +1, 1
+            db   +2, +1, 1
+            db   +1, +1, 1
+            db   +1, +1, 1
+            db   +0, +1, 1
+            db   +0, +1, 1
+            db   -1, +1, 1
+            db   -1, +1, 1
+            db   -2, +1, 1
+            db   -1, +1, 1
+            db   -2, +1, 1
+            db   -3, +1, 1
+            db   -2, +1, 1
+            db   -2, +1, 1
+            db   -3, +1, 1
+            db   -2, +1, 1
+            db   -1, +1, 1
+            db   -2, +1, 1
+            db   -1, +1, 1
+            db   -1, +1, 1
+            db   +0, +1, 1
+            db   +0, +1, 1
+            db   +1, +1, 1
+            db   +1, +1, 1
+            db   +2, +1, 1
+            db   +1, +1, 1
+            db   +2, +1, 1
+            db   +3, +1, 1
+            db   +2, +1, 1
+            db   PATH_LOOP, hi PATH_SCOUT, lo PATH_SCOUT ; パスの先頭に戻る
+
+; 画面中央まで直進し、滑らかにプレイヤーを追尾し始めるパス
+PATH_FIGHTER:
+            db   0, +1, 20  ; 20フレーム、真下に降下
+            db   PATH_TRACK_PLAYER, 1 ; 速度1でプレイヤー追尾を開始 (TODO: 速度パラメータの読み込み)
+            db   PATH_END
 
 ; --- Enemy Character Pattern ---
 ; 4x4 grid, top-half, inverted V shape
 ENEMY_PAT_R     equ     %10010000  ; 敵パターンの右半分
 ENEMY_PAT_L     equ     %01100000  ; 敵パターンの左半分
 
+; --- Explosion Character Pattern ---
+EXPLOSION_PAT_R equ     %01101001
+EXPLOSION_PAT_L equ     %10010110
+
 SCORE_TEXT:
             fcc "SCORE:"
 
+LIFE_TEXT:
+            fcc "LIFE:"
+
+TITLE_TEXT:
+            fcc "GEMINI SHOOTING GAME"
+
+GAMEOVER_TEXT:
+            fcc "GAME OVER"
+
+START_MSG_TEXT:
+            fcc "PRESS ANY KEY"
+
+
+; --- Wave Table Definition ---
+; Format: db 初期X, dw パスアドレス, 次までの待機時間
+WAVE_TABLE:
+            ; Wave 1: 両サイドからSCOUTが素早く出現
+            db  20, hi PATH_SCOUT, lo PATH_SCOUT, 30
+            db  40, hi PATH_SCOUT, lo PATH_SCOUT, 30
+
+            ; Wave 2: 少し間を置いて、中央から手強いFIGHTERが出現
+            db  30, hi PATH_FIGHTER, lo PATH_FIGHTER, 120
+
+            ; Wave 3: SCOUTの編隊が連続で出現
+            db  10, hi PATH_SCOUT, lo PATH_SCOUT, 20
+            db  50, hi PATH_SCOUT, lo PATH_SCOUT, 20
+
+WAVE_TABLE_END: ; テーブルの終端を示すラベル
 
             end
