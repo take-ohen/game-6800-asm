@@ -63,9 +63,9 @@ ENEMY_STATE_ACTIVE    equ 1     ; アクティブ (パス実行中)
 ENEMY_STATE_TRACKING  equ 2     ; アクティブ (プレイヤー追尾中)
 
 ; --- 移動パステーブル用コマンド定義 ---
-PATH_END            equ $00     ; パスの終端。敵を非アクティブにする
-PATH_TRACK_PLAYER   equ $FE     ; プレイヤー追尾モード開始。次に速度パラメータ(1バイト)が続く
-PATH_LOOP           equ $FF     ; ループ。次にジャンプ先アドレス(2バイト)が続く
+PATH_END            equ $80     ; パスの終端。敵を非アクティブにする
+PATH_TRACK_PLAYER   equ $81     ; プレイヤー追尾モード開始。次に速度パラメータ(1バイト)が続く
+PATH_LOOP           equ $82     ; ループ。次にジャンプ先アドレス(2バイト)が続く
 
 ; (注: 敵タイプはWAVEテーブルから削除され、パスによって挙動が決定される)
 
@@ -220,14 +220,19 @@ ERASE_ENEMY_LOOP:
 NEXT_ENEMY_ERASE:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
             ldab    MAIN_TEMP_B
-            ldx     MAIN_TEMP_X
+            ldx     MAIN_TEMP_X         ; Restore X from before the jsr
+            inx                         ; Advance to next enemy structure
             inx
-            ; add ENEMY_STRUCT_SIZE to X
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_ERASE:
             inx
-            deca
-            bne     ADD_LOOP_ERASE
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     ERASE_ENEMY_LOOP
 
@@ -253,12 +258,18 @@ ERASE_ENEMY_BULLET_LOOP:
 NEXT_ENEMY_BULLET_ERASE:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_ERASE_B:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_ERASE_B
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     ERASE_ENEMY_BULLET_LOOP
 
@@ -333,13 +344,20 @@ UPDATE_ENEMY_LOOP:
 
 NEXT_ENEMY_UPDATE:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_UPDATE:
-            inx
-            deca
-            bne     ADD_LOOP_UPDATE
-            ldx     MAIN_TEMP_X
             ldab    MAIN_TEMP_B
+            ldx     MAIN_TEMP_X         ; Restore X from before the jsr
+            inx                         ; Advance to next enemy structure
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     UPDATE_ENEMY_LOOP
 
@@ -361,12 +379,18 @@ UPDATE_ENEMY_BULLET_LOOP:
 NEXT_ENEMY_BULLET_UPDATE:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_UPD_B:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_UPD_B
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     UPDATE_ENEMY_BULLET_LOOP
 
@@ -451,11 +475,18 @@ NEXT_ENEMY_COLLISION:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_COL:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_COL
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     BULLET_COLLISION_LOOP
 
@@ -500,11 +531,18 @@ PLAYER_BULLET_COLLISION_LOOP:
 NEXT_PLAYER_BULLET_COLLISION:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_PCOL_B:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_PCOL_B
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     PLAYER_BULLET_COLLISION_LOOP
 
@@ -543,11 +581,18 @@ PLAYER_COLLISION_LOOP:
             rts                         ; MAINサブルーチンを抜けてタイトルへ
 
 NEXT_PLAYER_COLLISION:
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_PCOL:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_PCOL
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     PLAYER_COLLISION_LOOP
 
@@ -605,11 +650,18 @@ DRAW_ENEMY_LOOP:
 NEXT_ENEMY_DRAW:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_DRAW:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_DRAW
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     DRAW_ENEMY_LOOP
 
@@ -635,12 +687,18 @@ DRAW_ENEMY_BULLET_LOOP:
 NEXT_ENEMY_BULLET_DRAW:
             ldab    MAIN_TEMP_B
             ldx     MAIN_TEMP_X
-            ; Xレジスタを次の敵構造体の先頭に進める (ENEMY_STRUCT_SIZE = 11)
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_DRAW_B:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_DRAW_B
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     DRAW_ENEMY_BULLET_LOOP
 
@@ -862,11 +920,18 @@ SPAWN_ENEMY:
 SPAWN_LOOP:
             ldaa    ENEMY_S_STATUS,x
             beq     FOUND_SLOT      ; ステータスが0 (INACTIVE) なら空きスロット
-            ldaa    #ENEMY_STRUCT_SIZE-1
-ADD_LOOP_SPAWN:
+            inx                         ; Advance to next enemy structure
             inx
-            deca
-            bne     ADD_LOOP_SPAWN
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
+            inx
             decb
             bne     SPAWN_LOOP
             rts                     ; 空きスロットがなければ何もせず終了
@@ -1071,47 +1136,57 @@ Y_IS_MAJOR:
             stab    ENEMY_S_Y,x
             ; 誤差にdeltaXを加算
             ldab    MAIN_TEMP_A         ; deltaXをロード
-            addb    ENEMY_S_TRACK_ERR,x
-            stab    ENEMY_S_TRACK_ERR,x
-            ; 誤差がdeltaYを超えたかチェック
-            cmpb    ENEMY_S_Y,x         ; (AにはdeltaYが残っている)
-            blt     AI_EXIT             ; 超えていなければ終了
+            addb    ENEMY_S_TRACK_ERR,x ; Bレジスタに更新後の誤差が入る
+            stab    ENEMY_S_TRACK_ERR,x ; 更新した誤差をメモリに書き戻す
+            ; 誤差がしきい値deltaY(A)を超えたかチェック
+            cba                         ; A(deltaY)とB(誤差)を比較
+            bge     AI_EXIT             ; deltaY >= 誤差 ならXは動かさない
             ; X方向に移動
             ldab    MAIN_TEMP_B         ; X方向の移動方向をロード
             addb    ENEMY_S_X,x
             stab    ENEMY_S_X,x
             ; 誤差からdeltaYを減算
-            suba    ENEMY_S_TRACK_ERR,x
+            suba    ENEMY_S_TRACK_ERR,x ; A = deltaY - 誤差
+            nega                        ; A = -(deltaY - 誤差) = 誤差 - deltaY
             staa    ENEMY_S_TRACK_ERR,x
             bra     AI_EXIT
 
 ; --- X軸が主軸の場合 (deltaX > deltaY) ---
 X_IS_MAJOR:
-            ; AレジスタにdeltaY, BレジスタにY方向の移動方向
-            ; MAIN_TEMP_AにdeltaX, MAIN_TEMP_BにX方向の移動方向
+            ; Bresenhamアルゴリズム: X軸が主軸、Y軸が副軸。
+            ; 状態: A=deltaY(副軸距離), B=Y方向, MAIN_TEMP_A=deltaX(主軸距離/しきい値), MAIN_TEMP_B=X方向
 
-            ; X方向に移動
-            ldab    MAIN_TEMP_B         ; X方向の移動方向をロード
+            ; 1. 主軸(X)方向には必ず1ピクセル移動する
+            ldab    MAIN_TEMP_B         ; X方向の移動量を取得
             addb    ENEMY_S_X,x
             stab    ENEMY_S_X,x
-            ; 誤差にdeltaYを加算
-            addb    ENEMY_S_TRACK_ERR,x ; (AにはdeltaYが残っている)
-            stab    ENEMY_S_TRACK_ERR,x
-            ; 誤差がdeltaXを超えたかチェック
-            ldab    MAIN_TEMP_A         ; deltaXをロード
-            cmpa    MAIN_TEMP_A         ; deltaY と deltaX を比較
-            blt     AI_EXIT             ; 超えていなければ終了
-            ; Y方向に移動
-            ldab    MAIN_TEMP_B         ; Y方向の移動方向をロード
+
+            ; 2. 誤差に副軸の距離(deltaY)を加算して蓄積する
+            adda    ENEMY_S_TRACK_ERR,x ; A(deltaY) + 現在の誤差 -> A
+            staa    ENEMY_S_TRACK_ERR,x ; 新しい誤差を保存
+
+            ; 3. 誤差がしきい値(deltaX)を超えたか判定する
+            cmpa    MAIN_TEMP_A         ; A(新しい誤差) と MAIN_TEMP_A(deltaX) を比較
+            bcs     AI_EXIT             ; 誤差 < deltaX なら、このフレームでのY移動はなし
+
+            ; 4. 誤差がしきい値を超えた場合、副軸(Y)方向に1ピクセル移動する
+            ldab    MAIN_TEMP_B         ; Y方向の移動量を取得
             addb    ENEMY_S_Y,x
             stab    ENEMY_S_Y,x
-            ; 誤差からdeltaXを減算
-            ldaa    ENEMY_S_TRACK_ERR,x
-            suba    MAIN_TEMP_A         ; deltaXを減算
-            staa    ENEMY_S_TRACK_ERR,x
+
+            ; 5. 誤差を更新: 誤差 = 誤差 - deltaX
+            ldaa    ENEMY_S_TRACK_ERR,x ; Aレジスタに現在の誤差をロード (A = 誤差)
+            suba    MAIN_TEMP_A         ; AレジスタからdeltaXを減算 (A = A - deltaX)
+            staa    ENEMY_S_TRACK_ERR,x ; 更新された誤差をメモリに保存 (誤差 = A)
 
 AI_EXIT:
-            ldx     MAIN_TEMP_X         ; 最初に退避した敵ポインタを復帰
+            ; --- 画面外(下)に出た敵を消去する ---
+            ;ldx     MAIN_TEMP_X         ; 敵ポインタを復帰
+            ldaa    ENEMY_S_Y,x         ; Y座標をロード
+            cmpa    #47                 ; 画面下端(47)と比較
+            blt     AI_EXIT_DONE        ; 画面内なら何もしない
+            clr     ENEMY_S_STATUS,x    ; 画面外ならステータスをクリア
+AI_EXIT_DONE:
             rts
 
 ;***************************************************************
