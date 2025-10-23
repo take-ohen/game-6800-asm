@@ -55,7 +55,18 @@ ENEMY_S_FIRE_TIMER  equ 10      ; 弾の発射間隔用タイマー
 ENEMY_S_BULLET_STATUS equ 11    ; 敵の弾の状態 (0:非アクティブ, 1:アクティブ)
 ENEMY_S_BULLET_X    equ 12      ; 敵の弾のX座標
 ENEMY_S_BULLET_Y    equ 13      ; 敵の弾のY座標
-ENEMY_STRUCT_SIZE   equ 14      ; 敵1体あたりのバイト数
+ENEMY_S_PAT_R       equ 14      ; 描画パターン右
+ENEMY_S_PAT_L       equ 15      ; 描画パターン左
+ENEMY_S_SCORE       equ 16      ; スコア (BCD形式)
+ENEMY_STRUCT_SIZE   equ 17      ; 敵1体あたりのバイト数
+
+; --- 新しい敵種別定義データのオフセット ---
+ENEMY_TYPE_T_PATH_PTR equ 0     ; 移動パスのアドレス (2バイト)
+ENEMY_TYPE_T_PAT_R  equ 2       ; 描画パターン右
+ENEMY_TYPE_T_PAT_L  equ 3       ; 描画パターン左
+ENEMY_TYPE_T_SCORE  equ 4       ; スコア (BCD)
+ENEMY_TYPE_T_FIRE_INT equ 5     ; 発射間隔
+ENEMY_TYPE_T_SIZE   equ 6       ; 1エントリのバイト数
 
 ; --- 新しいWave Table構造の定義 (オフセット) ---
 WAVE_T_INIT_X   equ 0           ; 初期X座標
@@ -488,7 +499,23 @@ BULLET_COLLISION_LOOP:
             clr     BULLET_STATUS ; 弾を非アクティブに
             clr     ENEMY_S_STATUS,x  ; 敵を非アクティブに
 
-            ; --- スコア加算 (100点) ---
+            ; --- スコア加算 (敵のスコアを読み込む) ---
+            ldaa    ENEMY_S_SCORE,x ; 敵のスコア(BCD)をロード
+            adda    SCORE+2         ; スコアの下位2桁に加算
+            daa                     ; BCD補正
+            staa    SCORE+2
+            bcc     SCORE_UPDATED   ; 繰り上がりがなければ更新描画へ
+
+            ; 繰り上がり処理
+            ldaa    SCORE+1
+            adda    #$01            ; 100の位に1を加算
+            daa
+            staa    SCORE+1
+            bcc     SCORE_UPDATED
+
+            inc     SCORE           ; 10000の位に繰り上がりを反映
+
+SCORE_UPDATED:
             ; --- 爆発音のパラメータを設定し、再生 ---
             ldaa    #110             ; DURATION
             staa    SND_PARAM_DUR
@@ -498,19 +525,6 @@ BULLET_COLLISION_LOOP:
             staa    SND_PARAM_STEP
             jsr     PLAY_WAVE
 
-            ldaa    SCORE+2         ; 下位2桁 (1の位, 10の位)
-            adda    #$00            ; 変更なし
-            staa    SCORE+2
-
-            ldaa    SCORE+1         ; 中位2桁 (100の位, 1000の位)
-            adda    #$01            ; 100の位に1を加算
-            daa                     ; BCD補正
-            staa    SCORE+1
-            bcc     SCORE_UPDATED   ; 繰り上がりがなければ更新描画へ
-
-            inc     SCORE           ; 10000の位に繰り上がりを反映
-
-SCORE_UPDATED:
             jsr     DRAW_SCORE      ; スコア表示を更新
             bra     NO_BULLET_COLLISION_LOOP ; 命中したので、このフレームでの他の敵との判定は不要
 
@@ -660,9 +674,9 @@ DRAW_ENEMY_LOOP:
             staa    PSET_Y
             ldaa    #$01        ; 描画モード (Set)
             staa    PSET_MODE
-            ldaa    #ENEMY_PAT_R
+            ldaa    ENEMY_S_PAT_R,x ; 敵構造体からパターンを読み込む
             staa    PSET_PAT1
-            ldaa    #ENEMY_PAT_L
+            ldaa    ENEMY_S_PAT_L,x ; 敵構造体からパターンを読み込む
             staa    PSET_PAT2
             jsr     PSET4X4     ; 4x4の敵パターンを描画
 
@@ -932,53 +946,59 @@ SPAWN_LOOP:
             rts                     ; 空きスロットがなければ何もせず終了
 
 FOUND_SLOT:
-            ; --- 空きスロットが見つかったので、ウェーブテーブルからデータを読み込む ---
+            ; --- 空きスロット(X)が見つかったので、新しいWAVE_TABLEからデータを読み込む ---
             stx     MAIN_TEMP_X         ; 空きスロットのアドレスを退避
             ldx     WAVE_TABLE_PTR      ; ウェーブテーブルのポインタをロード
 
-            ; --- 1. ウェーブテーブルからデータを読み出し、一時変数に退避 ---
-            ldaa    WAVE_T_INIT_X,x     ; 初期X座標
-            staa    MAIN_TEMP_A
-            ldaa    WAVE_T_PATH_PTR,x   ; パスアドレス(上位)
+            ; --- 1. WAVE_TABLEから敵種別データのアドレス(dw)と初期X(db)を読み込む ---
+            ldaa    0,x                 ; 敵種別データアドレス(上位)
             staa    MAIN_TEMP_STR_PTR
-            ldaa    WAVE_T_PATH_PTR+1,x ; パスアドレス(下位)
+            ldaa    1,x                 ; 敵種別データアドレス(下位)
             staa    MAIN_TEMP_STR_PTR+1
+            ldaa    2,x                 ; 初期X座標
+            staa    MAIN_TEMP_A
 
-            ; --- 2. 退避したデータを敵構造体に設定 ---
+            ; --- 2. 敵種別データから各種プロパティを読み込み、敵構造体に設定 ---
+            ldx     MAIN_TEMP_STR_PTR   ; Xに敵種別データのアドレスをロード
+
+            ; パスアドレスを設定
+            ldaa    ENEMY_TYPE_T_PATH_PTR,x
+            ldab    ENEMY_TYPE_T_PATH_PTR+1,x
             ldx     MAIN_TEMP_X         ; 空きスロットのアドレスを復帰
-            ldaa    MAIN_TEMP_A         ; 初期X座標を復帰
-            staa    ENEMY_S_X,x         ; 初期X座標を設定
-            ldaa    MAIN_TEMP_STR_PTR   ; パスアドレス(上位)を復帰
-            staa    ENEMY_S_PATH_PTR,x
-            ldaa    MAIN_TEMP_STR_PTR+1 ; パスアドレス(下位)を復帰
-            staa    ENEMY_S_PATH_PTR+1,x
+            staa    ENEMY_S_PATH_PTR,x      ; パスアドレス(上位)
+            stab    ENEMY_S_PATH_PTR+1,x    ; パスアドレス(下位)
 
-            ; --- 3. その他の初期値を設定 ---
+            ; その他のプロパティを設定
+            ldx     MAIN_TEMP_STR_PTR   ; 再び敵種別データのアドレスをロード
+            ldaa    ENEMY_TYPE_T_PAT_R,x
+            ldab    ENEMY_TYPE_T_PAT_L,x
+            stx     MAIN_TEMP_STR_PTR   ; Xを退避
+            ldx     MAIN_TEMP_X         ; 空きスロットのアドレスを復帰
+            staa    ENEMY_S_PAT_R,x
+            stab    ENEMY_S_PAT_L,x
+
+            ldx     MAIN_TEMP_STR_PTR   ; 再び敵種別データのアドレスをロード
+            ldaa    ENEMY_TYPE_T_SCORE,x
+            ldab    ENEMY_TYPE_T_FIRE_INT,x
+            ldx     MAIN_TEMP_X         ; 空きスロットのアドレスを復帰
+            staa    ENEMY_S_SCORE,x
+            stab    ENEMY_S_FIRE_INTERVAL,x
+            stab    ENEMY_S_FIRE_TIMER,x    ; 発射タイマーも初期化
+
+            ; --- 3. 座標や状態などの固定値を設定 ---
+            ldaa    MAIN_TEMP_A         ; WAVE_TABLEから読み込んだ初期X座標
+            staa    ENEMY_S_X,x
             ldaa    #ENEMY_STATE_ACTIVE ; 状態を「アクティブ」に
             staa    ENEMY_S_STATUS,x
             ldaa    #2                  ; 初期Y座標は2 (スコア表示の下)
             staa    ENEMY_S_Y,x
             clr     ENEMY_S_PATH_TIMER,x ; パスタイマーをクリア
 
-            clr     ENEMY_S_FIRE_TIMER,x ; 発射タイマーをクリア
-
+            ; --- 4. 次の出現カウンタとWAVE_TABLEポインタを更新 ---
             ldx     WAVE_TABLE_PTR      ; ウェーブテーブルのポインタをロード
-            ; --- 新しく追加: 発射間隔をウェーブテーブルから読み込み、敵に設定 ---
-            ; (WAVE_TABLE_PTRは既にウェーブテーブルの現在位置を指している)
-            ldaa    WAVE_T_FIRE_RATE,x  ; 発射間隔を読み込み
-            stx     MAIN_TEMP_STR_PTR   ; ウェーブテーブルポインタを一時退避
-            ldx     MAIN_TEMP_X         ; 敵スロットポインタを復帰 (FOUND_SLOTで退避したもの)
-            staa    ENEMY_S_FIRE_INTERVAL,x ; 敵の発射間隔としてFIRE_INTERVALに設定
-            staa    ENEMY_S_FIRE_TIMER,x ; 発射タイマーも初期値で設定
-            ldx     MAIN_TEMP_STR_PTR   ; ウェーブテーブルポインタを復帰 (次のWAVE_T_DELAYを読み込むため)
-
-            ; --- 4. 次の出現カウンタを設定 ---
-            ldaa    WAVE_T_DELAY,x      ; 次の待機時間
+            ldaa    3,x                 ; 次の待機時間 (dw+dbの後なのでオフセット3)
             staa    SPAWN_CNTR          ; SPAWN_CNTRに設定
-
-            ; --- 5. ウェーブテーブルのポインタを更新 (WAVE_T_SIZE分加算) ---
-            ; (16ビット加算)
-            ldaa    #WAVE_T_SIZE
+            ldaa    #4                  ; WAVE_TABLEの1エントリは4バイト(dw+db+db)
             adda    WAVE_TABLE_PTR+1
             staa    WAVE_TABLE_PTR+1
             ldaa    #0
@@ -986,7 +1006,6 @@ FOUND_SLOT:
             staa    WAVE_TABLE_PTR
 
             ; --- 6. ポインタが終端に達したら先頭に戻す ---
-            ; (16ビット比較)
             ldx     WAVE_TABLE_PTR
             cpx     #WAVE_TABLE_END
             bne     SPAWN_DONE          ; ポインタが終端でなければ完了
@@ -1201,6 +1220,40 @@ AI_FIRE_EXIT:
 ;***************************************************************
             org     $3700
 
+; --- 4x4ドットパターンデータの構造解説 ---
+; PSET4X4サブルーチンで使用される4x4ドットのパターンは、2バイトで定義される。
+;   1バイト目: 右半分 (2x4ピクセル) のパターン
+;   2バイト目: 左半分 (2x4ピクセル) のパターン
+;
+; 各バイトは `%xxxxyyyy` の形式で、上下2つの2x2ブロックに分かれる。
+;   `xxxx`: 上半分 (2x2ピクセル) のパターン
+;   `yyyy`: 下半分 (2x2ピクセル) のパターン
+;
+; 各4ビット (`xxxx` または `yyyy`) は、2x2ピクセルの各ドットに対応する。
+; ビットの並び順は `3210` で、ピクセル位置は以下の通り。
+;
+;   ビット位置:   1 3
+;                 0 2
+;
+;   (例: ビット3が右上、ビット2が右下、ビット1が左上、ビット0が左下)
+
+; --- 新しい敵種別定義データ ---
+; 各敵の特性を定義する。アセンブラがアドレスを解決する。
+; フォーマット: dw 移動パスアドレス, db パターン右, db パターン左, db スコア(BCD), db 発射間隔
+ENEMY_TYPE_SCOUT:
+    dw   PATH_SCOUT      ; 移動パスのアドレス
+    db   %10010000       ; 描画パターン右 (V shape)
+    db   %01100000       ; 描画パターン左 (V shape)
+    db   $10             ; スコア (BCDで10点)
+    db   15              ; 発射間隔
+
+ENEMY_TYPE_FIGHTER:
+    dw   PATH_FIGHTER    ; 移動パスのアドレス
+    db   %01110010       ; 描画パターン右 (戦闘機らしい形状)
+    db   %11011000       ; 描画パターン左 (戦闘機らしい形状)
+    db   $30             ; スコア (BCDで30点)
+    db   30              ; 発射間隔
+
 ; --- 移動パステーブル ---
 ; 各エントリは (dX, dY, 持続フレーム数) の3バイトで構成
 
@@ -1246,11 +1299,6 @@ PATH_FIGHTER:
             db   PATH_TRACK_PLAYER, 1 ; 加速度1でプレイヤー追尾を開始
             db   PATH_END
 
-; --- Enemy Character Pattern ---
-; 4x4 grid, top-half, inverted V shape
-ENEMY_PAT_R     equ     %10010000  ; 敵パターンの右半分
-ENEMY_PAT_L     equ     %01100000  ; 敵パターンの左半分
-
 ; --- Explosion Character Pattern ---
 EXPLOSION_PAT_R equ     %01101001
 EXPLOSION_PAT_L equ     %10010110
@@ -1272,18 +1320,23 @@ START_MSG_TEXT:
 
 
 ; --- Wave Table Definition ---
-; Format: db 初期X, dw パスアドレス, 次までの待機時間, 発射間隔
+; フォーマット: dw 敵データアドレス, db 初期X, db 次までの待機時間
 WAVE_TABLE:
             ; Wave 1: 両サイドからSCOUTが素早く出現
-            db  20, hi PATH_SCOUT, lo PATH_SCOUT, 30, 15
-            db  40, hi PATH_SCOUT, lo PATH_SCOUT, 30, 15
+            dw  ENEMY_TYPE_SCOUT
+            db  20, 30
+            dw  ENEMY_TYPE_SCOUT
+            db  40, 30
 
             ; Wave 2: 少し間を置いて、中央から手強いFIGHTERが出現
-            db  30, hi PATH_FIGHTER, lo PATH_FIGHTER, 120, 30
+            dw  ENEMY_TYPE_FIGHTER
+            db  30, 120
 
             ; Wave 3: SCOUTの編隊が連続で出現
-            db  10, hi PATH_SCOUT, lo PATH_SCOUT, 20, 15
-            db  50, hi PATH_SCOUT, lo PATH_SCOUT, 20, 15
+            dw  ENEMY_TYPE_SCOUT
+            db  10, 20
+            dw  ENEMY_TYPE_SCOUT
+            db  50, 20
 
 WAVE_TABLE_END: ; テーブルの終端を示すラベル
 
