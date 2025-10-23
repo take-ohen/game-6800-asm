@@ -12,7 +12,7 @@
 ;***************************************************************
 ; RAM Variable Definitions
 ;***************************************************************
-            org     $3800       ; Main program's RAM area
+            org     $3900       ; Main program's RAM area
 
 SCORE       rmb     3           ; スコア (BCD 6桁)
 MAIN_TEMP_X rmb     2           ; MAINルーチン用のXレジスタ一時退避領域
@@ -76,11 +76,11 @@ WAVE_T_FIRE_RATE equ 4          ; 弾の発射間隔 (0なら撃たない)
 WAVE_T_SIZE     equ 5           ; 1エントリのバイト数
 
 ; (注: ROM領域の$3400とかぶらないように、敵配列はRAMの$3900に配置する)
-            org     $3900       ; Align enemy array to a page boundary
-MAX_ENEMIES     equ     4           ; 最大の敵の数
+            org     $3A00       ; Align enemy array to a page boundary
+MAX_ENEMIES     equ     6           ; 最大の敵の数
 ENEMY_ARRAY     rmb     MAX_ENEMIES * ENEMY_STRUCT_SIZE
 
-            org     $3800 + 50  ; ロケーションカウンタを元の位置の近くに戻す
+            org     $3900 + 50  ; ロケーションカウンタを元の位置の近くに戻す
 
 ; --- Enemy State Constants ---
 ENEMY_STATE_INACTIVE  equ 0     ; 非アクティブ
@@ -266,19 +266,6 @@ ERASE_ENEMY_LOOP:
 NEXT_ENEMY_ERASE:
             ; M6800 equivalent: Add ENEMY_STRUCT_SIZE to X register manually
             ldab    MAIN_TEMP_B
-;            ldx     MAIN_TEMP_X         ; Restore X from before the jsr
-;            inx                         ; Advance to next enemy structure
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
-;            inx
             ldaa    MAIN_TEMP_X+1
             adda    #ENEMY_STRUCT_SIZE
             staa    MAIN_TEMP_X+1
@@ -1254,6 +1241,13 @@ ENEMY_TYPE_FIGHTER:
     db   $30             ; スコア (BCDで30点)
     db   30              ; 発射間隔
 
+ENEMY_TYPE_ACROBAT:
+    dw   PATH_ACROBAT
+    db   %10010110       ; 描画パターン右 (X shape)
+    db   %01101001       ; 描画パターン左 (X shape)
+    db   $80             ; スコア (BCDで80点)
+    db   0               ; 発射しない
+
 ; --- 移動パステーブル ---
 ; 各エントリは (dX, dY, 持続フレーム数) の3バイトで構成
 
@@ -1299,6 +1293,54 @@ PATH_FIGHTER:
             db   PATH_TRACK_PLAYER, 1 ; 加速度1でプレイヤー追尾を開始
             db   PATH_END
 
+; ジグザグに降下し、その後上昇して離脱するパス
+PATH_ACROBAT:
+            ; --- 降下フェーズ (PATH_SCOUTの前半16ステップ) ---
+            db   +2, +1, 1
+            db   +3, +1, 1
+            db   +2, +1, 1
+            db   +1, +1, 1
+            db   +2, +1, 1
+            db   +1, +1, 1
+            db   +1, +1, 1
+            db   +0, +1, 1
+            db   +0, +1, 1
+            db   -1, +1, 1
+            db   -1, +1, 1
+            db   -2, +1, 1
+            db   -1, +1, 1
+            db   -2, +1, 1
+            db   -3, +1, 1
+            db   -2, +1, 1
+            ; --- ダイナミックな宙返りフェーズ (12ステップで円を描く) ---
+            db   -3,  0, 1 ; 左
+            db   -2, -1, 1 ; 左上
+            db   -1, -2, 1 ; 左上 (急)
+            db    0, -3, 1 ; 上
+            db   +1, -2, 1 ; 右上 (急)
+            db   +2, -1, 1 ; 右上
+            db   +3,  0, 1 ; 右
+            db   +2, +1, 1 ; 右下
+            db   +1, +2, 1 ; 右下 (急)
+            db    0, +3, 1 ; 下
+            db   -1, +2, 1 ; 左下 (急)
+            db   -2, +1, 1 ; 左下 (ループ完了)
+
+            ; --- 上昇フェーズ (PATH_SCOUTの後半16ステップのYを反転) ---
+            db   -2, -1, 1
+            db   -3, -1, 1
+            db   -2, -1, 1
+            db   -1, -1, 1
+            db   -2, -1, 1
+            db   -1, -1, 1
+            db   -1, -1, 1
+            db   +0, -1, 1
+            db   +0, -1, 1
+            db   +1, -1, 1
+            db   +1, -1, 1
+            db   +2, -1, 1
+            db   PATH_END
+
 ; --- Explosion Character Pattern ---
 EXPLOSION_PAT_R equ     %01101001
 EXPLOSION_PAT_L equ     %10010110
@@ -1322,21 +1364,32 @@ START_MSG_TEXT:
 ; --- Wave Table Definition ---
 ; フォーマット: dw 敵データアドレス, db 初期X, db 次までの待機時間
 WAVE_TABLE:
-            ; Wave 1: 両サイドからSCOUTが素早く出現
-            dw  ENEMY_TYPE_SCOUT
-            db  20, 30
-            dw  ENEMY_TYPE_SCOUT
-            db  40, 30
-
-            ; Wave 2: 少し間を置いて、中央から手強いFIGHTERが出現
-            dw  ENEMY_TYPE_FIGHTER
-            db  30, 120
-
-            ; Wave 3: SCOUTの編隊が連続で出現
+            ; --- Wave 1: SCOUTのV字攻撃 ---
+            ; 左右からSCOUTが連続で出現し、V字の編隊を組む
             dw  ENEMY_TYPE_SCOUT
             db  10, 20
             dw  ENEMY_TYPE_SCOUT
             db  50, 20
+            dw  ENEMY_TYPE_SCOUT
+            db  15, 20
+            dw  ENEMY_TYPE_SCOUT
+            db  45, 40
+
+            ; --- Wave 2: FIGHTERと護衛機 ---
+            ; 中央にFIGHTERが出現し、直後に両サイドから護衛のSCOUTが出現
+            dw  ENEMY_TYPE_FIGHTER
+            db  30, 50
+            dw  ENEMY_TYPE_SCOUT
+            db  10, 10
+            dw  ENEMY_TYPE_SCOUT
+            db  50, 50
+
+            ; --- Wave 3: ACROBATのダンス ---
+            ; 左右から時間差でACROBATが出現し、プレイヤーを翻弄する
+            dw  ENEMY_TYPE_ACROBAT
+            db  10, 60
+            dw  ENEMY_TYPE_ACROBAT
+            db  50, 60
 
 WAVE_TABLE_END: ; テーブルの終端を示すラベル
 
